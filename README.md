@@ -1,2 +1,2 @@
-# EAM
+# EMAP
 Electroanatomical Mapping
