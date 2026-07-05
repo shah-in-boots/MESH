@@ -1,0 +1,11 @@
+Package: EAM
+Title: Electroanatomical Mapping
+Version: 0.0.0.9000
+Authors@R: 
+    person("Anish S.", "Shah", , "shah.in.boots@gmail.com", role = c("aut", "cre", "cph"),
+           comment = c(ORCID = "0000-0002-9729-1558"))
+Description: Electroanatomical mapping data from cardiac electrophysiology studies
+License: GPL (>= 3)
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.2
