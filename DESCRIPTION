@@ -4,8 +4,17 @@ Version: 0.0.0.9000
 Authors@R: 
     person("Anish S.", "Shah", , "shah.in.boots@gmail.com", role = c("aut", "cre", "cph"),
            comment = c(ORCID = "0000-0002-9729-1558"))
-Description: Electroanatomical mapping data from cardiac electrophysiology studies
+Author: Anish S. Shah [aut, cre, cph] (<https://orcid.org/0000-0002-9729-1558>)
+Maintainer: Anish S. Shah <shah.in.boots@gmail.com>
+Description: Electroanatomical mapping data from cardiac electrophysiology studies.
 License: GPL (>= 3)
 Encoding: UTF-8
+Imports:
+    arrow,
+    jsonlite,
+    S7
+Suggests:
+    testthat (>= 3.0.0)
+Config/testthat/edition: 3
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 7.3.2
+Config/roxygen2/version: 8.0.0
