@@ -1,6 +1,6 @@
-#' EMAP: Electroanatomical Mapping
+#' mesh: Mapping Electrophysiology Shells
 #'
-#' EMAP stores converted electroanatomical mapping studies as disk-backed case
+#' mesh stores converted electrophysiology mapping studies as disk-backed case
 #' bundles. The in-memory R objects are deliberately lightweight S7 objects:
 #' they point to validated files on disk and hold only small manifest/index
 #' metadata.

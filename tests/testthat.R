@@ -1,4 +1,4 @@
 library(testthat)
-library(EMAP)
+library(mesh)
 
-test_check("EMAP")
+test_check("mesh")

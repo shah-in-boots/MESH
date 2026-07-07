@@ -1,4 +1,7 @@
-^EMAP\.Rproj$
+^mesh\.Rproj$
 ^\.Rproj\.user$
 ^LICENSE\.md$
 ^LICENSE$
+^vignettes/articles/\.quarto$
+^vignettes/articles/*_files$
+^vignettes/articles$

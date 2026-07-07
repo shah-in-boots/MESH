@@ -1,0 +1,222 @@
+---
+title: "Data Structure for EP Maps"
+knitr:
+  opts_chunk:
+    collapse: true
+    comment: '#>'
+---
+
+## Goal
+
+`.mesh` folder = converted, vendor-agnostic, disk-backed study.
+
+R objects = lightweight handles to files on disk.
+
+Canonical storage = JSON metadata + Parquet/Arrow tables.
+
+Original vendor export = import source only, not required after conversion.
+
+```{mermaid}
+flowchart LR
+  A[CARTO export] --> I[mesh importer]
+  B[EnSite export] --> I
+  C[Rhythmia export] --> I
+  D[Other EAM export] --> I
+
+  I --> E[study.mesh folder]
+
+  E --> R[R S7 handles]
+  E --> Q[Arrow / DuckDB queries]
+  E --> X[Optional exports]
+
+  X --> V[VTK / VTP]
+  X --> O[openCARP files]
+```
+
+## Top-Level Bundle
+
+```text
+study.mesh/
+  manifest.json
+  maps.parquet
+  coordinate_frames.parquet
+  provenance/
+  schema/
+  maps/
+  source/
+```
+
+| Path | Role |
+| --- | --- |
+| `manifest.json` | Bundle metadata, format version, case ID, de-identification state |
+| `maps.parquet` | One row per map/procedure in the study |
+| `coordinate_frames.parquet` | Native and derived coordinate systems |
+| `provenance/` | Import logs, source metadata, checksums |
+| `schema/` | JSON schema and Parquet schema definitions |
+| `maps/` | Per-map data folders |
+| `source/` | Optional quarantined source-export metadata or archive references |
+
+## Required Minimum
+
+First readable `.mesh` bundle:
+
+```text
+study.mesh/
+  manifest.json
+  maps.parquet
+  coordinate_frames.parquet
+  maps/
+    {map_id}/
+      map.json
+      geometry/
+        vertices.parquet
+        faces.parquet
+      points/
+        mapping_points.parquet
+```
+
+```{mermaid}
+flowchart TD
+  A[study.mesh] --> B[manifest.json]
+  A --> C[maps.parquet]
+  A --> D[coordinate_frames.parquet]
+  A --> E[maps]
+  E --> F["{map_id}"]
+  F --> G[map.json]
+  F --> H[geometry]
+  F --> I[points]
+  H --> J[vertices.parquet]
+  H --> K[faces.parquet]
+  I --> L[mapping_points.parquet]
+```
+
+## Full Reserved Layout
+
+Reserved paths now, even if importers do not populate them yet.
+
+```text
+study.mesh/
+  manifest.json
+  maps.parquet
+  coordinate_frames.parquet
+  provenance/
+    imports.parquet
+    checksums.parquet
+  schema/
+    bundle.schema.json
+    parquet_schemas.json
+  maps/
+    {map_id}/
+      map.json
+      geometry/
+        vertices.parquet
+        faces.parquet
+        normals.parquet
+        boundaries.parquet
+        labels.parquet
+      points/
+        mapping_points.parquet
+        point_annotations.parquet
+        point_measurements.parquet
+        electrode_positions.parquet
+      signals/
+        traces.parquet
+        samples/
+          signal_kind=bipolar_egm/
+            part-*.parquet
+          signal_kind=unipolar_egm/
+            part-*.parquet
+          signal_kind=reference_egm/
+            part-*.parquet
+          signal_kind=surface_ecg/
+            part-*.parquet
+          signal_kind=body_surface_ecg/
+            part-*.parquet
+      fields/
+        surface_fields.parquet
+        point_fields.parquet
+        interpolation_provenance.parquet
+      ablation/
+        lesions.parquet
+        lesion_timeseries.parquet
+        rf_indices.parquet
+        grid.parquet
+      exports/
+        vtk/
+        opencarp/
+  source/
+    source_manifest.json
+```
+
+## Per-Map Contents
+
+```{mermaid}
+flowchart LR
+  M["maps/{map_id}"] --> Meta[map.json]
+  M --> G[geometry]
+  M --> P[points]
+  M --> S[signals]
+  M --> F[fields]
+  M --> A[ablation]
+  M --> E[exports]
+
+  G --> V[vertices]
+  G --> T[faces]
+  G --> N[normals / labels / boundaries]
+
+  P --> MP[mapping points]
+  P --> PA[annotations]
+  P --> PM[measurements]
+  P --> EP[electrode positions]
+
+  S --> TI[trace index]
+  S --> SS[partitioned samples]
+
+  F --> SF[surface fields]
+  F --> PF[point fields]
+
+  A --> LS[lesions]
+  A --> LT[lesion time series]
+```
+
+## Canonical Tables
+
+| Table | Main keys | Contents |
+| --- | --- | --- |
+| `maps.parquet` | `map_id` | Map name, relative path, system, chamber, rhythm/context, counts, availability flags |
+| `coordinate_frames.parquet` | `coordinate_frame_id` | Units, transform type, parent frame, transform parameters |
+| `vertices.parquet` | `vertex_id`, `map_id` | Mesh coordinates, coordinate frame, optional native index |
+| `faces.parquet` | `face_id`, `map_id` | Vertex references, cell labels, region IDs |
+| `mapping_points.parquet` | `point_id`, `map_id` | Vendor point ID, coordinates, projected coordinates, tags, validity, catheter metadata |
+| `point_annotations.parquet` | `point_id` | WOI, reference annotation, LAT, sample indices, annotation provenance |
+| `point_measurements.parquet` | `point_id`, `measurement_name` | Bipolar voltage, unipolar voltage, impedance, force, LAT, derived metrics |
+| `traces.parquet` | `trace_id`, `point_id` | Signal kind, channel, sample rate, units, chunk path, offsets |
+| `surface_fields.parquet` | `field_id`, `vertex_id` or `face_id` | Activation, voltage, impedance, force, labels, interpolation output |
+| `lesions.parquet` | `lesion_id` | Lesion/tag coordinates, timing, summary RF metrics |
+| `lesion_timeseries.parquet` | `lesion_id`, `time` | Power, temperature, force, impedance, impedance drop, RF indices |
+
+## File Types
+
+| Type | Status | Use |
+| --- | --- | --- |
+| `.json` | Canonical | Small metadata and manifests |
+| `.parquet` | Canonical | Columnar tables, out-of-memory reads |
+| partitioned Parquet directories | Canonical | Large tables and signal samples |
+| `.arrow` / `.feather` | Potential canonical | Dense signal chunks if faster than Parquet |
+| `.duckdb` | Optional cache | Rebuildable query cache |
+| `.vtk` / `.vtp` | Optional export | Visualization geometry and surface maps |
+| `.pts`, `.elem`, `.dat`, `.igb` | Optional export | openCARP-compatible outputs |
+| `.csv` / `.tsv` | Optional debug | Inspection, fixtures, importer staging |
+| vendor folders / `.zip` / `.mat` | Source only | Import provenance, not runtime dependency |
+| `.rds`, `.rda`, `.RData` | Avoid canonical | R-specific cache only |
+
+## Rules
+
+- Paths in manifests: relative to `.mesh` root.
+- Stable IDs over row order.
+- Required files small enough to validate quickly.
+- Large data behind indexes: `maps.parquet`, `traces.parquet`, field indexes.
+- Vendor-native IDs preserved.
+- Native coordinate frames preserved.
+- Optional exports/cache files rebuildable from canonical data.
+- Source files not required for normal reads after conversion.
