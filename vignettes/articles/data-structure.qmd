@@ -8,13 +8,84 @@ knitr:
 
 ## Goal
 
-`.mesh` folder = converted, vendor-agnostic, disk-backed study.
+`.cmesh` folder = converted, vendor-agnostic, disk-backed study.
+
+`.mesh` accepted during early development.
 
 R objects = lightweight handles to files on disk.
 
 Canonical storage = JSON metadata + Parquet/Arrow tables.
 
 Original vendor export = import source only, not required after conversion.
+
+## Interactive Mirror
+
+`MappingCase` = case metadata plus map collection.
+
+`ElectroAnatomicalMap` = one map and its implicit query scope.
+
+`CommonMesh` = validated, shared on-disk storage adapter.
+
+In memory:
+
+- Case manifest.
+- Map metadata and handles.
+- Bundle root path.
+- Map and coordinate-frame indexes.
+
+On disk / lazy:
+
+- Geometry.
+- Mapping points and measurements.
+- Electrograms and ECG samples.
+- Surface fields.
+- Ablation data.
+
+```r
+case <- MappingCase("study.cmesh")
+map <- case@maps[["map-1"]]
+common_mesh <- case@common_mesh
+
+# Small summaries already in memory
+case@metadata
+map@metadata
+common_mesh@map_index
+common_mesh@coordinate_frames
+
+# Lazy Arrow scan; no rows copied into R
+points <- mesh_dataset(map, "mapping_points")
+
+# Filter and summarize before collection
+summary <- points |>
+  dplyr::filter(!is.na(point_id)) |>
+  dplyr::summarise(n = dplyr::n()) |>
+  dplyr::collect()
+
+# Bounded preview
+mesh_collect(map, "vertices", n = 100)
+```
+
+```{mermaid}
+classDiagram
+  class MappingCase {
+    case_id
+    metadata
+    maps
+  }
+  class ElectroAnatomicalMap {
+    map_id
+    metadata
+  }
+  class CommonMesh {
+    path
+    manifest
+    map_index
+    coordinate_frames
+  }
+  MappingCase "1" *-- "1..*" ElectroAnatomicalMap
+  MappingCase --> CommonMesh
+  ElectroAnatomicalMap --> CommonMesh
+```
 
 ```{mermaid}
 flowchart LR
@@ -23,7 +94,7 @@ flowchart LR
   C[Rhythmia export] --> I
   D[Other EAM export] --> I
 
-  I --> E[study.mesh folder]
+  I --> E[study.cmesh folder]
 
   E --> R[R S7 handles]
   E --> Q[Arrow / DuckDB queries]
@@ -36,7 +107,7 @@ flowchart LR
 ## Top-Level Bundle
 
 ```text
-study.mesh/
+study.cmesh/
   manifest.json
   maps.parquet
   coordinate_frames.parquet
@@ -58,10 +129,10 @@ study.mesh/
 
 ## Required Minimum
 
-First readable `.mesh` bundle:
+First readable `CommonMesh` bundle:
 
 ```text
-study.mesh/
+study.cmesh/
   manifest.json
   maps.parquet
   coordinate_frames.parquet
@@ -77,7 +148,7 @@ study.mesh/
 
 ```{mermaid}
 flowchart TD
-  A[study.mesh] --> B[manifest.json]
+  A[study.cmesh] --> B[manifest.json]
   A --> C[maps.parquet]
   A --> D[coordinate_frames.parquet]
   A --> E[maps]
@@ -95,7 +166,7 @@ flowchart TD
 Reserved paths now, even if importers do not populate them yet.
 
 ```text
-study.mesh/
+study.cmesh/
   manifest.json
   maps.parquet
   coordinate_frames.parquet
@@ -212,7 +283,7 @@ flowchart LR
 
 ## Rules
 
-- Paths in manifests: relative to `.mesh` root.
+- Paths in manifests: relative to `CommonMesh` root.
 - Stable IDs over row order.
 - Required files small enough to validate quickly.
 - Large data behind indexes: `maps.parquet`, `traces.parquet`, field indexes.

@@ -9,8 +9,11 @@ Maintainer: Anish S. Shah <shah.in.boots@gmail.com>
 Description: Disk-backed electrophysiology mapping shell data from cardiac electrophysiology studies.
 License: GPL (>= 3)
 Encoding: UTF-8
+Depends:
+    R (>= 4.1.0)
 Imports:
     arrow,
+    dplyr,
     jsonlite,
     S7
 Suggests:

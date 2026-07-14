@@ -1,0 +1,779 @@
+---
+title: "Data Documentation"
+knitr:
+  opts_chunk:
+    collapse: true
+    comment: '#>'
+---
+
+## Scope
+
+- Human clinical electroanatomical mapping (EAM) exports.
+- Vendor-native exports are proprietary and version-dependent.
+- This document describes observed export structures; it is not a vendor specification.
+- Evidence labels:
+  - **Vendor**: manufacturer or regulator documentation.
+  - **Parser**: behavior implemented in open-source parsing code.
+  - **Community**: research or user documentation describing an export workflow.
+  - **Inference**: conclusion from parser behavior; validate against source files.
+- Source code inspected on 2026-07-10; exact revisions are listed under [Sources](#sources).
+
+## Vendor coverage
+
+| Vendor | System family | Observed export generation | Main containers | Open parser coverage |
+|---|---|---|---|---|
+| Biosense Webster | CARTO 3 | CARTO 3 V6-era exports; later exports vary; CARTO 3 V8 is current product generation | XML + text + `.mesh`; optional VisiTag/PaSo folders | OpenEP, pyCEPS, cartoreader-lite, OpenDGM |
+| Abbott / St. Jude Medical | EnSite Velocity | Legacy export workflow | Separate text/XML files selected by export type | OpenEP; partial relevance to current import design |
+| Abbott | EnSite Precision | File major versions 5--9 in pyCEPS | `DxL_*.csv` + DIF geometry XML + map ECG/lesion CSV | OpenEP, pyCEPS |
+| Abbott | EnSite X | File major version 10+ in pyCEPS | `Map_*.csv` + `Wave_*.csv` + DIF geometry XML | pyCEPS; lesions/map ECG not implemented there |
+| Boston Scientific | RHYTHMIA HDx | Standard or **advanced MATLAB** export | Per-map `.mat`; separate ablation `.mat` observed | OpenDGM |
+| Boston Scientific | OPAL HDx | Successor to RHYTHMIA HDx | Public file schema not located | Do not assume RHYTHMIA parser compatibility |
+
+Version boundaries above are parser boundaries, not guaranteed vendor release boundaries. Relevant sources: [pyCEPS](https://github.com/medunigraz/pyCEPS), [OpenEP data reference](https://openep.io/data/), [OpenDGM](https://gitlab.com/opendgm/opendgm), [CARTO 3 V8 announcement](https://www.jnjmedtech.com/de-DE/news-events/biosense-webster-bringt-neue-version-des-elektroanatomischen-mappingsystems-cartotm-3), [EnSite X manuals](https://www.cardiovascular.abbott/us/en/hcp/products/electrophysiology/mapping-systems/ensite-x/manuals-resources.html), and [OPAL HDx product page](https://www.bostonscientific.com/us/en/healthcare-professionals/products/mapping-and-navigation-systems/opal-hdx-mapping-system/fp00000293.html).
+
+## Common semantic domains
+
+| Domain | Required distinctions |
+|---|---|
+| Study | Study identifier; vendor; system/software/export version; maps; auxiliary meshes; source files |
+| Map | Map identifier/name; chamber; rhythm; map type; acquisition interval; reference configuration; geometry |
+| Geometry | Vertices; faces; normals; visible/cut-out/invalid labels; vendor surface fields; coordinate frame |
+| Mapping point | Vendor ID; acquired coordinate; surface-projected coordinate; projection distance; tags; included/displayed/utilized state |
+| Signal | Point/channel identity; bipolar/unipolar/reference/surface ECG role; samples; sample rate; gain; units; filtering state |
+| Annotation | WOI; reference annotation; local annotation; time basis; sample index versus time; detection algorithm |
+| Measurement | Bipolar/unipolar voltage; impedance; contact force; CFE or other system-derived properties |
+| Ablation | Manual points; automated tags; coordinates; time; power; temperature; impedance; force; vendor indices |
+| Provenance | Original filename; file version; parser revision; source row/element; transformations; rejected records |
+
+## CARTO 3
+
+### Observed export topology
+
+```text
+study-export/
+  <study>.xml
+  <map>.mesh
+  <map>_Points_Export.xml
+  <map>_P<id>_Point_Export.xml
+  <map>_P<id>_ECG_Export.txt
+  <map>_P<id>_ContactForce.txt
+  <map>_*_Positions_*.txt
+  <map>_car.txt
+  RF_<map>*.txt
+  ContactForceInRF_<map>*.txt
+  VisiTagExport/
+    Sites.txt
+    Sites_QMODE+.txt
+    AblationSites.txt
+    PositionsData.txt
+    ContactForceData.txt
+    AllPositionInGrids.txt
+    Grids.txt
+  PaSoExport/
+    ConfigurationData.txt
+    <template files>
+    <correlation files>
+  <optional auxiliary meshes>
+```
+
+- File presence varies with CARTO software version, licensed modules, export selections, catheter, and data actually acquired.
+- A study can contain multiple maps; each map contains one primary shell and many mapping points.
+- Mapping-point acquisition coordinates are not guaranteed to lie on the shell. Preserve acquired and projected coordinates separately.
+- OpenEP reported a significant CARTO export-layout change in January 2024; a parser passing an older fixture is not evidence of current compatibility. [Community](https://openep.discourse.group/t/carto-new-file-structure-and-missing-force-data/116)
+
+### Study XML
+
+Observed by [pyCEPS `CartoStudy`](https://github.com/medunigraz/pyCEPS/blob/main/pyceps/carto.py) and [OpenEP `importcarto_mem.m`](https://github.com/openep/openep-core/blob/master/importcarto_mem.m):
+
+- Root:
+  - Study name.
+  - `Units`: distance and angle units.
+  - `Maps`: global tables plus individual `Map` elements.
+  - `Meshes`: optional auxiliary mesh filenames and registration matrix.
+- `Maps/ColoringTable/Coloring`:
+  - `Id`, `Name`, `TextureInvert`, `Propagation`, `Units`.
+- `Maps/SurfaceErrorTable`:
+  - Good/medium/bad colors and thresholds.
+- `Maps/CFAEColoringTable`:
+  - Ignore-below, medium, and high colors and thresholds.
+- `Maps/TagsTable/Tag`:
+  - Numeric `ID`, short name, full name, color, radius.
+  - Point records normally carry numeric tag IDs; the table resolves IDs to labels.
+- `Maps/Map`:
+  - `Name`, `Index`, `Visible`, `Type`, `NumFiles`, `FileNames`, `Volume`.
+  - `CartoPoints/@Count` and `CartoPoints/Point` children.
+  - Each point: `Id`, `Position3D`, optional tag IDs.
+  - Optional anatomical tags/perimeters.
+  - Optional `RefAnnotationConfig`: algorithm, channel/connector, single-channel criterion.
+  - `ColoringRangeTable/ColoringRange`: map color range ID, minimum, maximum.
+
+### Geometry: `.mesh`
+
+Observed `TriangulatedMeshVersion2.0` structure from [pyCEPS `read_mesh_file()`](https://github.com/medunigraz/pyCEPS/blob/main/pyceps/fileio/cartoio.py), [OpenEP `read_meshfile.m`](https://github.com/openep/openep-core/blob/master/read_meshfile.m), and [OpenDGM](https://www.dgmapping.ugent.be/documentation/examples/parser/carto/):
+
+| Section/key | Organization | Semantics |
+|---|---|---|
+| `NumVertex` | Scalar | Number of vertex records |
+| `NumTriangle` | Scalar | Number of triangle records |
+| `[VerticesSection]` | One record per vertex | `x y z nx ny nz group_id` |
+| `[TrianglesSection]` | One record per face | `v0 v1 v2 nx ny nz group_id` |
+| `[VerticesColorsSection]` | One row per vertex, multiple columns | System-interpolated surface fields; headers may identify `Unipolar`, `Bipolar`, `LAT`, `Impedance`, `Force`, and additional fields |
+| `[VerticesAttributesSection]` | One row per vertex | Boolean/integer attributes; names and descriptions are encoded in comment lines |
+
+- CARTO face indices are zero-based in the source `.mesh`; OpenEP adds 1 for MATLAB, while pyCEPS keeps Python indexing.
+- Vertex and face normals are both present.
+- `group_id == -1000000`: treated by pyCEPS as invalid/non-active.
+- Face `group_id < 0`: treated as invisible unless explicitly requested.
+- OpenEP V6-era code replaces vertex-color sentinel `-10000` with missing data.
+- Historical OpenEP column fallback for vertex colors:
+  - LAT = column 3.
+  - Bipolar voltage = column 2.
+  - Unipolar voltage = column 1.
+  - Impedance = column 4.
+  - Force = column 11.
+- Prefer header names over positional fallback; retain all unknown columns.
+- Remove or flag invalid elements without losing native indices; triangle renumbering must be recorded.
+
+### Map and point file joins
+
+| Source | Key | Role |
+|---|---|---|
+| Study XML `Map` | Map name | Select shell and point collection |
+| Study XML `CartoPoints/Point/@Id` | Numeric point ID | Native point identity and acquired coordinate |
+| `<map>_Points_Export.xml` | `Point/@ID` | Maps point ID to per-point XML `File_Name` |
+| `<map>_P<id>_Point_Export.xml` | Filename/point ID | Annotation, voltage, impedance, waveform filename, force filename |
+| `<map>_P<id>_ECG_Export.txt` | Point filename | Multichannel sampled signals |
+| `<map>_P<id>_ContactForce.txt` | Point filename | Contact-force summary and time series |
+| `*_car.txt` | Map name + point number | Compact point overview; version-dependent columns |
+
+Do not join by row order. OpenEP explicitly checks point counts and IDs across the study XML and points export.
+
+### Per-point XML
+
+Observed by [pyCEPS `CartoPoint.import_point()`](https://github.com/medunigraz/pyCEPS/blob/main/pyceps/carto.py):
+
+- `Annotations`:
+  - `Reference_Annotation`: reference annotation sample index.
+  - `Map_Annotation`: local annotation sample index.
+- `WOI`:
+  - `From`, `To`; offsets relative to the reference annotation.
+  - Point validity used by parsers: `Reference_Annotation + From < Map_Annotation < Reference_Annotation + To`.
+- `Voltages`:
+  - `Unipolar`, `Bipolar`; system-calculated point measurements.
+- `Impedances`:
+  - `Number`; repeated `Impedance` elements with `Time`, `Value`.
+  - pyCEPS selects the impedance sample nearest the local annotation as the point summary.
+- `ECG`:
+  - `FileName`.
+  - ECG export 4.1+: `BipolarMappingChannel`, `UnipolarMappingChannel`, `ReferenceChannel` are read here rather than from the waveform header.
+- `ContactForce`:
+  - Optional `FileName`.
+- `ReferenceAnnotations`:
+  - Optional `CycleLength` and `Beat*` annotations.
+
+### Point signal text: `*_ECG_Export.txt`
+
+Observed by [pyCEPS](https://github.com/medunigraz/pyCEPS/blob/main/pyceps/fileio/cartoio.py) and [OpenEP](https://github.com/openep/openep-core/blob/master/read_ecgfile_v4.m):
+
+- Supported parser headers: `ECG_Export_4.0`, `ECG_Export_4.1`.
+- Raw-to-mV gain normally `0.003`.
+- Channel header contains names for all exported intracardiac and surface channels.
+- Version 4.0 includes unipolar mapping, bipolar mapping, and reference channel names in the text header.
+- Version 4.1 moves those mapping-role assignments to the per-point XML.
+- Observed matrix: 2,500 samples x `n_channels`.
+- Open parsers assign 1,000 Hz; observed duration is therefore 2.5 s.
+- Preserve:
+  - Original channel header text.
+  - Channel order.
+  - Raw integer samples if available.
+  - Gain and scaled mV values.
+  - Parser-assigned signal role separately from channel identity.
+- Channel ordering/names can change between point files; resolve by name per file, not by the first file's column number.
+- Bipolar channel names are used to infer two constituent unipoles in older code; verify inferred names against exported position/electrode records.
+
+### Point positions and force
+
+- Electrode/sensor positions:
+  - Header versions observed: `*_Positions_2.0`, including electrode or sensor variants.
+  - Columns: electrode/sensor index, time, `x`, `y`, `z`.
+  - Used to resolve the second unipolar electrode coordinate and channel identity.
+- Point contact force:
+  - Header observed: `ContactForce.txt_2.0`.
+  - Expected metadata in pyCEPS: rate 50, 200 points, mode 0.
+  - Summary: force, axial angle, lateral angle.
+  - Time series: relative time, system time, force, axial angle, lateral angle.
+- Store catheter/electrode positions as time-dependent observations. Do not collapse them into the mapping-point coordinate.
+
+### CAR overview
+
+Observed by [pyCEPS `read_car_file()`](https://github.com/medunigraz/pyCEPS/blob/main/pyceps/fileio/cartoio.py):
+
+| Normalized output column | CARTO major 5 | CARTO major 6 |
+|---|---:|---:|
+| Point prefix/ID | present | present |
+| Point number | present | present |
+| `x`, `y`, `z` | present | present |
+| Unipolar voltage | present | present |
+| Bipolar voltage | present | present |
+| LAT relative to reference | present | present |
+| WOI start/end | synthesized as `-2500`, `2500` | present |
+| Reference annotation | synthesized as `0` | present |
+
+- Major-version-specific source column positions differ substantially.
+- Synthetic values must be marked as parser defaults, not vendor observations.
+
+### RF and VisiTag ablation
+
+- `RF_<map>*`:
+  - Tabular time-series files.
+  - pyCEPS maps columns to time, irrigation, power mode, ablation time, power, impedance, distal temperature, proximal temperature.
+- `ContactForceInRF_<map>*`:
+  - Time, force, axial angle, lateral angle.
+  - Rows may be linked to an ablation mapping point by nearest system time.
+- `VisiTagExport/Sites.txt`:
+  - `SiteIndex`, session, channel ID, tag-index status, `X/Y/Z`, average force, FTI, maximum power, maximum temperature, duration, baseline impedance, impedance drop, RF index.
+- `Sites_QMODE+.txt`:
+  - Similar site summaries; pyCEPS treats FTI as the available index.
+- Full VisiTag grid:
+  - `AblationSites.txt`: site/session and first/last position timestamps.
+  - `AllPositionInGrids.txt`: joins site index and unique grid-position ID to position timestamps.
+  - `PositionsData.txt`: RF index, impedance, impedance drop, temperature, power, force, pass/fail state, force timestamp.
+  - `ContactForceData.txt`: force timestamp, axial angle, lateral angle.
+  - `Grids.txt`: unique grid-position ID and `X/Y/Z`.
+  - Join chain: `SiteIndex` -> `PosTimeStamp`/`UniqID` -> position/force rows -> grid coordinate.
+- A site summary and its underlying grid/time series are distinct entities; preserve both.
+
+### CARTO importer requirements
+
+- Detect file signatures, not only suffixes.
+- Preserve text encoding and line endings; pyCEPS defaults to `cp1252`, and older readers assume CRLF section boundaries.
+- Preserve source indices before filtering invalid/invisible geometry.
+- Preserve acquired, unipolar-electrode, and surface-projected coordinates independently.
+- Preserve system-computed point voltage separately from waveform-derived voltage.
+- Preserve system-interpolated vertex fields separately from point measurements.
+- Record ECG version, gain, sample count, sample rate source, and channel-role source.
+- Treat CARTO V8 and the post-2024 export layout as unverified until fixture-tested.
+
+## EnSite
+
+### Product generations
+
+- **EnSite Velocity**: older export system supported by OpenEP. Vendor documentation describes selectable export types, each written to its own file, and warns that choosing **Use System Reference** can change exported electrode/label positions relative to the displayed study. [Vendor IFU](https://manuals.eifu.abbott/content/dam/av/manuals-eifu/global/CA/en/ARTEN100089608_A.PDF)
+- **EnSite Precision**: pyCEPS routes file major versions 5--9 to a `DxL_*.csv` parser.
+- **EnSite X**: pyCEPS routes file major version 10+ to `Map_*.csv` and `Wave_*.csv` parsers.
+- Abbott's current public page identifies EnSite X as the active product family but does not publish a machine-readable export schema. [Vendor](https://www.cardiovascular.abbott/us/en/hcp/products/electrophysiology/mapping-systems/ensite-x/manuals-resources.html)
+
+### Observed Precision topology: major 5--9
+
+```text
+study-export/
+  **/*Model*.xml or *Landmark*.xml
+  **/DxL_1.csv
+  **/DxL_2.csv
+  **/...
+  **/ECG_RAW.csv
+  **/ECG_FILTERED.csv
+  **/AutoMarkSummaryList.csv
+```
+
+- Geometry and map data may be nested below different repository folders.
+- pyCEPS discovers geometry recursively, then associates nearby CSV headers by study and map name.
+- Multiple `DxL_*.csv` files form an ordered partition of one map.
+
+### Observed EnSite X topology: major 10+
+
+```text
+study-export/
+  **/*Model*.xml
+  **/*Map_*.csv
+  **/*Wave_*.csv
+```
+
+- A map CSV stores point-level metadata and measurements.
+- Wave CSV files store one waveform type each; files are joined back to points or freeze groups.
+- pyCEPS classifies wave names containing `rov` or `bi` as bipolar, `uni` as unipolar, and `ref` as reference.
+
+### Geometry XML: SJM DIF 5.0
+
+Observed by [pyCEPS `precisionio.read_mesh_file()`](https://github.com/medunigraz/pyCEPS/blob/main/pyceps/fileio/precisionio.py):
+
+| XML path/element | Organization | Semantics |
+|---|---|---|
+| `DIFHeader/Version` | Scalar | Expected parser value: `SJM_DIF_5.0` |
+| `DIFHeader/StudyID` | Scalar | Study identity when present |
+| `DIFBody/Volumes` | Collection | pyCEPS currently requires exactly one `Volume` per file |
+| `Volume/@name` | Scalar | Volume/surface name |
+| `Volume/Vertices` | `n_vertices x 3` | Coordinates |
+| `Volume/Polygons` | `n_faces x 3` | One-based vertex indices; parser subtracts one |
+| `Volume/Normals` | `n_vertices x 3` | Vertex normals |
+| `Volume/Map_data` | `n_vertices` | One system-generated field per element |
+| `Volume/Map_status` | `n_vertices` | Vertex state such as good/scar; code-to-label mapping appears in preceding XML comment |
+| `Volume/Surface_of_origin` | `n_faces` | Source volume ID for each face |
+| `Volume/AP_MapViewMatrix` | 16 values | 4 x 4 matrix, parsed column-major |
+| `DIFBody/Labels/Label` | Named vectors | Surface labels/landmarks |
+| `DIFBody/ObjectMap` | Rotation/translation/scaling | Object transform metadata |
+
+- `Map_data` names are taken from the XML comment immediately preceding the element: text after `Data values at each vertex of DxL map` is normalized by replacing spaces with underscores.
+- Preserve XML comments; they carry schema information.
+- pyCEPS revision inspected appears to read the `Rotation` element for rotation, translation, and scaling. Do not reproduce this behavior; read each `ObjectMap` child directly and fixture-test transforms.
+- Preserve `AP_MapViewMatrix`, `ObjectMap`, and the export positional-reference setting as separate coordinate-frame evidence.
+
+### Precision `DxL_*.csv`: header
+
+Observed by [pyCEPS `load_dxl_data()`](https://github.com/medunigraz/pyCEPS/blob/main/pyceps/fileio/precisionio.py):
+
+- `Export Data Element : dxl`.
+- Total number of data points/columns.
+- File sequence: file `i` of `n` for a named map.
+- Segment data length.
+- Exported seconds.
+- Sample rate.
+- CFE peak-to-peak sensitivity in mV.
+- CFE width in ms.
+- CFE refractory period in ms.
+- Files must be ordered by embedded sequence number, not lexicographically.
+
+### Precision `DxL_*.csv`: point section
+
+The point section exposes these fields; the table also records how pyCEPS uses them:
+
+| Field | Use |
+|---|---|
+| `pt number` | Native point identity in the raw table; pyCEPS does not use it and instead assigns sequential `P1`, `P2`, ... IDs across files |
+| `roving x/y/z` | Acquired coordinate |
+| `surfPt x/y/z` | Surface-projected coordinate |
+| `end time` | Trace-window end time |
+| `ref LAT` | Reference activation time |
+| `rov LAT` | Roving/local activation time |
+| `peak2peak` | Bipolar peak-to-peak voltage |
+| `peak neg` | Peak negative voltage |
+| `utilized` | Included in map construction |
+| `displayed` | Display state |
+| `CFE mean`, `CFE stddev` | CFE summary metrics |
+| `rov detect`, `rov param` | Roving detection algorithm code/parameter |
+| `ref detect`, `ref param` | Reference detection algorithm code/parameter |
+
+Annotation conversion implemented by pyCEPS:
+
+```text
+reference_sample = (exported_seconds - (end_time - ref_LAT)) * sample_rate
+local_sample     = (exported_seconds - (end_time - rov_LAT)) * sample_rate
+```
+
+- Store the original time values and derived sample indices.
+- Preserve `pt number`; do not adopt pyCEPS's sequential replacement as the canonical native ID.
+- `utilized`, not mere record presence, is the parser's point-validity criterion.
+- pyCEPS does not recover true unipolar traces or unipolar electrode coordinates from this export path; it creates missing-value placeholders inferred from the roving bipolar channel name.
+
+### Precision `DxL_*.csv`: signal and CFE sections
+
+- Signal groups:
+  - `rov trace`.
+  - `ref trace`.
+  - `spare1 trace`.
+  - `spare2 trace`.
+  - `spare3 trace`.
+- Each group stores channel names per point and a sample-by-point matrix.
+- Expected samples per trace: `ceil(sample_rate * exported_seconds)`.
+- CFE block:
+  - Detection roving-trace name.
+  - Detection count per point.
+  - Detection sample indices per point.
+- Spare traces may be absent in some exports; parsers must accept optional groups.
+
+### Precision map-level ECG
+
+Observed by [pyCEPS `load_ecg_data()`](https://github.com/medunigraz/pyCEPS/blob/main/pyceps/fileio/precisionio.py):
+
+- `ECG_RAW.csv`: presence checked; not used by the pyCEPS map builder.
+- `ECG_FILTERED.csv`: used for map-level body-surface traces.
+- Header includes number of wave columns and number of sample rows.
+- Data header includes `t_ref`; sample rate is calculated as `1 / mean(diff(t_ref))`.
+- Columns ending `_ds` or `_ps` are parsed as integer state/index channels.
+- `t_dws` is retained as string; other signal columns are numeric.
+- This is one map-level signal set, not one ECG per mapping point.
+
+### Precision AutoMark lesions
+
+Observed `AutoMarkSummaryList.csv` fields consumed by [pyCEPS](https://github.com/medunigraz/pyCEPS/blob/main/pyceps/fileio/precisionio.py):
+
+- Numeric lesion ID; nonnumeric IDs are rejected.
+- `X`, `Y`, `Z`.
+- Energy.
+- Average power.
+- Average and maximum temperature.
+- Maximum and minimum impedance.
+- Average, minimum, and maximum contact force.
+- FTI.
+- LSI.
+- pyCEPS assigns a fixed 5 mm diameter; record this as a parser default if used.
+
+### EnSite X `Map_*.csv`
+
+Header fields parsed by pyCEPS:
+
+- File version.
+- Exporting study.
+- Map name and map type.
+- One-based row at which data begins.
+- Number of mapping points or freeze groups.
+
+Point columns consumed by pyCEPS:
+
+| Field | Semantics/use |
+|---|---|
+| `(Point #)` | Native point key |
+| `Freeze Grp #` | Join key for reference waves |
+| `roving x/y/z` | Acquired coordinate |
+| `surface x/y/z` | Projected coordinate |
+| `Electrodes` | Recording electrode identity |
+| `utilized`, `displayed` | Map inclusion/display state |
+| `adjTime (ms)` | Time adjustment converted to samples |
+| `Ref Tick` | Reference annotation tick |
+| `# rov ticks`, `Rov Tick 1` | Number of local detections and first local tick |
+| `left curtain (ms)`, `right curtain (ms)` | WOI offsets relative to reference |
+| `pp_Vmax` | Unipolar voltage selected by pyCEPS |
+| `pp_Valong` | Bipolar voltage selected by pyCEPS |
+| `force (g)` | Contact force; literal `invalid` denotes missing |
+| `Uni_AlongX/Y/Z` | Coordinate of along unipole |
+| `Uni_AcrossX/Y/Z` | Coordinate of across unipole |
+| `Uni_CornerX/Y/Z` | Coordinate of corner unipole |
+
+Derived annotations in pyCEPS:
+
+```text
+adjustment_samples = round(sample_rate * adjTime_ms / 1000)
+reference_sample   = Ref_Tick - adjustment_samples
+local_sample       = Rov_Tick_1 - adjustment_samples
+WOI_samples        = round(sample_rate * [left_curtain_ms, right_curtain_ms] / 1000)
+```
+
+- `# rov ticks` can exceed one; a canonical model must support multiple local detections even though pyCEPS uses only `Rov Tick 1`.
+- Preserve all peak-to-peak variants; the `pp_Vmax`/`pp_Valong` choice is parser policy.
+
+### EnSite X `Wave_*.csv`
+
+Header fields parsed by pyCEPS:
+
+- File version, study, map, map type.
+- Data-row offset.
+- Number of mapping points/freeze groups.
+- Wave name.
+- Sample rate.
+- Number of exported samples.
+
+Transposed data organization:
+
+| Row label | Semantics |
+|---|---|
+| `(Point #)` | Point join key for roving/bipolar/unipolar waves |
+| `Freeze Grp #` | Join key for reference waves |
+| `Trace` | Channel name |
+| `0` ... `n_samples - 1` | Sample values |
+
+- Roving, bipolar, and unipolar waves are joined by point number.
+- Reference waves are joined by freeze-group number.
+- Wave types observed in parser policy include roving/bipolar plus unipolar `along`, `across`, and `corner` geometries.
+- Preserve wave-name taxonomy; do not force every catheter into exactly two unipoles.
+
+### EnSite importer requirements
+
+- Detect generation from embedded file version and content.
+- Preserve DIF XML comments.
+- Support many geometry XMLs and multiple volumes; pyCEPS's one-volume restriction is not a target-schema restriction.
+- Treat `displayed` and `utilized` as separate states.
+- Retain raw annotations, adjustment, time units, sample indices, and sample rate.
+- Join reference waves by freeze group and mapping waves by point number.
+- Record whether coordinates were exported using system reference.
+- Keep raw, filtered, point-level, and map-level signals distinct.
+- EnSite X lesion and map-level ECG schemas remain unresolved in the inspected open parser.
+
+## RHYTHMIA HDx / OPAL HDx
+
+### Export boundary
+
+- RHYTHMIA research workflows expose a MATLAB export.
+- An **advanced MATLAB export** is required for point signals; the default MATLAB export may omit them. [OpenDGM](https://dgmapping.ugent.be/documentation/examples/parser/rhythmia-signal/)
+- High-density advanced exports may be hundreds of MB. [Community](https://pawelkuklik.com/rhythmia-data-import/)
+- OPAL HDx is described by Boston Scientific as the evolution of RHYTHMIA HDx. This product continuity does not establish file-schema compatibility. [Vendor](https://www.bostonscientific.com/en-EU/products/capital-equipment-mapping-and-navigation/opal-hdx-mapping-system/technical-specifications.html)
+
+### Observed map `.mat`
+
+Observed by [OpenDGM `RhythmiaReader`](https://gitlab.com/opendgm/opendgm/-/blob/main/opendgm/parser/rhythmia_reader.py):
+
+```text
+data
+  study
+  mapName
+  date
+  mapStartTime
+  chamber
+  rhythm
+  mappingCatheters
+  sampleFrequency_Hz
+  projectionDistance_mm
+  anatomy
+    vertices_mm
+    faces
+  maps
+    activation
+      unipolar_ms
+      bipolar_ms
+    voltage
+      unipolar_mV
+      bipolar_mV
+    cutoutMask
+  surfaceElectrodes[]
+  beats[]                         # advanced export
+```
+
+Geometry and vertex fields:
+
+- `anatomy.vertices_mm`: observed as `3 x n_vertices`; OpenDGM transposes to rows.
+- `anatomy.faces`: `n_faces x 3`, MATLAB one-based; parser subtracts one.
+- Per-vertex fields:
+  - `maps.activation.unipolar_ms`.
+  - `maps.activation.bipolar_ms`.
+  - `maps.voltage.unipolar_mV`.
+  - `maps.voltage.bipolar_mV`.
+  - `maps.cutoutMask`.
+- OpenDGM removes faces touching cut-out vertices when requested.
+- Preserve cut-out state per vertex and any resulting face-filter provenance.
+
+### Observed mapping points
+
+Each `surfaceElectrodes` element may contain:
+
+- `surfaceLocation_mm`.
+- `activation.unipolar_ms`.
+- `activation.bipolar_ms`.
+- `voltage.unipolar_mV`.
+- `voltage.bipolar_mV`.
+- Advanced export signal references:
+  - `electrode.unipolar`: one-based column index.
+  - `electrode.bipolar`: one-based column index.
+  - `beat`: one-based index into `data.beats`.
+
+The observed point coordinate is explicitly a surface location; no separate acquired catheter coordinate is exposed by this parser path.
+
+### Observed advanced signal hierarchy
+
+For one `surfaceElectrodes` point:
+
+```text
+point.beat -> data.beats[beat - 1]
+  mappingSignals
+    unipolar.samples_mV[:, electrode.unipolar - 1]
+    bipolar.samples_mV[:, electrode.bipolar - 1]
+  referenceSignals
+    CS.bipolar.samples_mV[:, 0]
+    CS.unipolar.samples_mV[:, 0]
+```
+
+- Signals are organized by beat, then by signal family and channel; points reference beat/channel indices.
+- Multiple points can reference signals within the same beat object.
+- Sample rate is available at `data.sampleFrequency_Hz`.
+- OpenDGM labels the first CS bipolar column as `CS` and the first CS unipolar column as `ECG`; treat those labels as parser conventions until verified against export metadata.
+- Preserve the complete channel matrices and point-to-beat/channel references; extracting one column per point loses reusable signal context.
+
+### Observed ablation `.mat`
+
+Separate file structure used by OpenDGM:
+
+```text
+ablationData
+  autoTags[]
+    tagLocation_mm
+```
+
+- The inspected parser extracts only tag coordinates.
+- Time, energy modality, RF/PFA delivery parameters, lesion index, force, local impedance, and tag linkage are unresolved by this parser.
+- Do not infer lesion equivalence from spatial proximity alone.
+
+### RHYTHMIA/OPAL importer requirements
+
+- Distinguish standard and advanced MATLAB exports.
+- Preserve MATLAB container version; support both classic MAT and HDF5-based v7.3 if encountered.
+- Store per-map metadata exactly, including units encoded in field names.
+- Preserve vertex fields and point fields separately.
+- Preserve one-based native indices before normalization.
+- Preserve beat-level signal matrices plus point references.
+- Treat RHYTHMIA and OPAL as separate compatibility targets until OPAL fixtures establish equivalence.
+- Acquire fixtures for:
+  - RHYTHMIA standard export.
+  - RHYTHMIA advanced export with multiple channel types.
+  - RHYTHMIA ablation export.
+  - OPAL RF study.
+  - OPAL PFA study/FIELDTAG export.
+
+## OpenEP as a normalized reference
+
+OpenEP is not a vendor-native format. It demonstrates a useful vendor-neutral semantic split. [Data reference](https://openep.io/data/) [Paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC7952326/)
+
+### MATLAB `userdata` v1.0
+
+| Group | Important fields and shapes |
+|---|---|
+| Provenance | `systemName`; source folder fields for CARTO, Velocity, Precision, RHYTHMIA |
+| Point identity | `electric.tags`, `electric.names`, `electric.electrodeNames_bip` (`n_points`) |
+| Point geometry | `egmX` (`n x 3`); `egmUniX` (`n x 3 x 2`); `egmSurfX` (`n x 3`); `barDirection` (`n x 3`) |
+| Signals | Bipolar `egm` (`n x samples`); unipolar `egmUni` (`n x samples x 2`); reference `egmRef`; ECG `ecg`; `sampleFrequency` |
+| Annotation | `woi` (`n x 2`); `referenceAnnot`; `mapAnnot` |
+| Point measurement | `voltages.bipolar`, `voltages.unipolar`; variable-length impedance `time`/`value`; named `signalProps` |
+| Surface | `triRep.X` (`n_vertices x 3`); `Triangulation` (`n_faces x 3`); rim flag |
+| Surface fields | `act_bip` = LAT + bipolar voltage; `uni_imp_frc` = unipolar voltage + impedance + force; named `signalMaps` |
+| Manual RF | Time, power, impedance, distal temperature; force, angles, position time series |
+| Automated ablation | Tag coordinate/time, force, power, temperature, impedance, FTI, named index; optional per-grid-point time series |
+
+### OpenEP-Py `Case`
+
+Observed in [OpenEP-Py data structures](https://github.com/openep/openep-py/tree/dev/openep/data_structures):
+
+- `Case`:
+  - Name.
+  - Surface points and face indices.
+  - `Fields`.
+  - `Electric`.
+  - `Ablation`.
+  - Notes.
+- `Fields`:
+  - Per-vertex bipolar/unipolar voltage, LAT, impedance, force, thickness, pacing site.
+  - Per-cell region and longitudinal/transverse fibres.
+- `Electric`:
+  - Display/internal point names.
+  - Include and electrical-data flags.
+  - Bipolar, unipolar, and reference electrograms.
+  - ECG, impedance, projected surface location/normals, annotations, sample frequency.
+- `Annotations`:
+  - Internally stores sample indices plus frequency.
+  - Exposes WOI, local activation, and reference activation in milliseconds.
+- `Ablation`:
+  - Time, power, impedance, temperature.
+  - Force time, force, axial/lateral angle, and position.
+
+### Limitations to avoid carrying forward
+
+- One case object generally represents one selected map, not a complete multi-map study graph.
+- Dense signal arrays assume rectangular sample counts; vendor traces can be variable-length or differently sampled.
+- Exactly two unipoles is useful for conventional bipoles but insufficient for grid/spline/corner/across/along representations.
+- A single `sampleFrequency` is insufficient when channels or maps differ.
+- Point and surface fields need explicit provenance: vendor-calculated, parser-derived, or re-interpolated.
+- Absolute source-folder paths are not portable provenance.
+
+### OpenDGM design implications
+
+Observed in OpenDGM `v0.4.1` parser and core-object code:
+
+- Parser contract: `points`, `triangles`, `scalars` NumPy arrays.
+- Detailed parser results: pandas tables and signal dictionaries.
+- `Mesh`: coordinates, topology, scalar arrays, optional time axis.
+- `Nodes`: stable indices, coordinates, named scalar arrays.
+- `Edges`: source/target indices, weights, directionality.
+- `Signals`: dense samples plus sample frequency.
+- `Graph`: derived nodes and edges; not canonical acquisition data.
+- CARTO/OpenEP/RHYTHMIA readers converge on:
+  - Surface coordinates.
+  - Triangle connectivity.
+  - LAT and voltage scalar fields.
+  - Acquired and projected mapping-point coordinates.
+  - Bipolar, unipolar, reference, and ECG signals.
+  - Ablation coordinates and available time data.
+- Simplified `load()` output is intentionally lossy:
+  - No complete study hierarchy.
+  - Limited acquisition provenance.
+  - No uniform lesion or annotation model.
+  - One selected scalar array at the analysis boundary.
+- CommonMesh implication:
+  - Preserve normalized source tables as canonical data.
+  - Derive OpenDGM-compatible arrays on request.
+  - Keep graphs and analysis meshes as rebuildable products.
+  - Store scalar identity, units, domain, and provenance explicitly.
+  - Keep signal rate and channel role per trace.
+  - Retain native indices before zero/one-based conversion.
+
+### R object boundaries
+
+- `MappingCase`: complete study/case and map collection.
+- `ElectroAnatomicalMap`: one rhythm, chamber, or procedure state.
+- `CommonMesh`: shared disk validation and lazy I/O adapter.
+- Composition only; no class inheritance between these roles.
+- One `CommonMesh` shared by all map handles in a case.
+- Map handle supplies `map_id` automatically for per-map queries.
+- Case and map metadata cached; large tables remain on disk.
+
+## Canonical crosswalk for `CommonMesh`
+
+| Vendor concept | Canonical destination | Required provenance |
+|---|---|---|
+| Study XML/MAT metadata | `manifest.json`, `maps.parquet` | Vendor, system/software/export version, source file |
+| Native coordinate systems/transforms | `coordinate_frames.parquet` | Units, handedness if known, matrix convention, export reference |
+| Surface vertices/faces | `geometry/vertices.parquet`, `geometry/faces.parquet` | Native indices, invalid/invisible/cut-out status |
+| Vertex/face normals | `geometry/normals.parquet` | Point- versus cell-normal role |
+| Native labels/groups | `geometry/labels.parquet` | Code table or source comment |
+| Mapping point | `points/mapping_points.parquet` | Native point ID, acquisition and projected frames |
+| Point inclusion/display state | `points/mapping_points.parquet` | Native state name and parser validity decision |
+| WOI/reference/local annotations | `points/point_annotations.parquet` | Raw value, units, time basis, derived sample index |
+| Voltage/force/impedance/CFE | `points/point_measurements.parquet` | System-computed versus derived |
+| Electrode positions | `points/electrode_positions.parquet` | Electrode/channel ID and time |
+| Trace index/channel metadata | `signals/traces.parquet` | Source filename, point/beat/freeze-group join, gain/filtering |
+| Signal samples | Partitioned `signals/samples/` | Native units and sample rate per trace |
+| Vendor surface maps | `fields/surface_fields.parquet` | Native name, interpolation/system origin |
+| Manual/automated lesions | `ablation/lesions.parquet` | Tag type, native ID, modality, parser defaults |
+| RF/force/Visitag grid series | `ablation/lesion_timeseries.parquet`, `ablation/grid.parquet` | Native time and join keys |
+
+## Import validation matrix
+
+Each vendor/version fixture should validate:
+
+- File inventory and checksums.
+- Embedded version/signature detection.
+- Study/map/point counts across independent files.
+- Stable native IDs and all joins.
+- Coordinate units, transforms, bounds, and handedness.
+- Face-index range and index-base conversion.
+- Invalid/invisible/cut-out geometry counts before and after filtering.
+- Point-to-surface projection distance.
+- Signal channel names, roles, units, gain, sample rate, and sample count.
+- Annotation values before and after unit/sample conversion.
+- System-computed voltage versus recomputed waveform voltage.
+- Lesion/site/grid counts and time-series joins.
+- Missing/sentinel value conversion with original token retained.
+- Round-trip persistence into `.cmesh` without the vendor export.
+
+## Unresolved schema questions
+
+- CARTO 3 V8 and post-2024 export topology and per-file version signatures.
+- CARTO PFA-specific delivery/tag fields and their relation to RF-era VisiTag tables.
+- EnSite X lesion, map-level ECG, multi-activation, and PFA export schemas.
+- DIF `ObjectMap` transform conventions and coordinate handedness across export-reference settings.
+- RHYTHMIA standard versus advanced MATLAB field completeness.
+- RHYTHMIA/OPAL MATLAB container versions and optional fields across software releases.
+- OPAL RF, local-impedance, PFA, and FIELDTAG ablation schemas.
+- Stable vendor identifiers for catheter, electrode, channel, beat, freeze group, lesion, and map across re-export.
+
+## Sources
+
+### Code revisions inspected
+
+| Project | Revision | Date | Relevant implementation |
+|---|---|---:|---|
+| [pyCEPS](https://github.com/medunigraz/pyCEPS) | `0199f0e36b970323138a97585da69e35257d06fd` | 2025-11-25 | CARTO and EnSite Precision/X discovery, parsing, joins, normalized objects |
+| [OpenEP core](https://github.com/openep/openep-core) | `1867292d536dde005952d7e3f69c6e5423838418` (`v1.0.04`) | 2021-11-24 | CARTO V6-era study, mesh, point, waveform, force, VisiTag parsing |
+| [OpenEP-Py](https://github.com/openep/openep-py) | `367fd7c083d0b263e55865e05345e44a33f7b9ca` | 2022-09-21 | Vendor-neutral `Case`, surface, electric, and ablation APIs |
+| [OpenDGM](https://gitlab.com/opendgm/opendgm) | `0dca148efa046ad4d9412bcbfdfda296a64af9a3` (`v0.4.1`) | 2026-04-20 | RHYTHMIA MATLAB map, point, signal, metadata, and ablation parsing |
+
+### Documentation and supporting evidence
+
+- [OpenEP data reference v1.0](https://openep.io/data/).
+- [OpenEP API reference](https://openep.io/api/).
+- [OpenEP paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC7952326/).
+- [pyCEPS paper](https://doi.org/10.1016/j.cmpb.2024.108299).
+- [cartoreader-lite CARTO format overview](https://cartoreader-lite.readthedocs.io/_/downloads/en/latest/pdf/).
+- [OpenDGM CARTO documentation](https://www.dgmapping.ugent.be/documentation/examples/parser/carto/).
+- [OpenDGM RHYTHMIA signal documentation](https://dgmapping.ugent.be/documentation/examples/parser/rhythmia-signal/).
+- [Abbott EnSite Velocity instructions for use: export workflow](https://manuals.eifu.abbott/content/dam/av/manuals-eifu/global/CA/en/ARTEN100089608_A.PDF).
+- [Abbott EnSite X manuals and resources](https://www.cardiovascular.abbott/us/en/hcp/products/electrophysiology/mapping-systems/ensite-x/manuals-resources.html).
+- [Biosense Webster/J&J: CARTO 3 Version 8 announcement](https://www.jnjmedtech.com/de-DE/news-events/biosense-webster-bringt-neue-version-des-elektroanatomischen-mappingsystems-cartotm-3).
+- [Boston Scientific OPAL HDx product documentation](https://www.bostonscientific.com/us/en/healthcare-professionals/products/mapping-and-navigation-systems/opal-hdx-mapping-system/fp00000293.html).
+- [OpenEP discussion: CARTO export layout change](https://openep.discourse.group/t/carto-new-file-structure-and-missing-force-data/116).
+- [OpenEP discussion: EnSite export workflow](https://openep.discourse.group/t/importing-ensite-data-into-openep/156).
