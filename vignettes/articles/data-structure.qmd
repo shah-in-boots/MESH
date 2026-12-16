@@ -89,7 +89,7 @@ classDiagram
 
 ```{mermaid}
 flowchart LR
-  A[CARTO export] --> I[mesh importer]
+  A[CARTO export] --> I[MESH importer]
   B[EnSite export] --> I
   C[Rhythmia export] --> I
   D[Other EAM export] --> I

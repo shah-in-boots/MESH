@@ -1,3 +1,3 @@
-# mesh
+# MESH
 
-Mapping Electrophysiology Shells
+Maps of Electroanatomical Shells

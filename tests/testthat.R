@@ -1,4 +1,4 @@
 library(testthat)
-library(mesh)
+library(MESH)
 
-test_check("mesh")
+test_check("MESH")
