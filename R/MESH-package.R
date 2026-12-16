@@ -1,6 +1,6 @@
-#' mesh: Mapping Electrophysiology Shells
+#' MESH: Maps of Electroanatomical Shells
 #'
-#' mesh stores converted electrophysiology mapping studies as disk-backed case
+#' MESH stores converted electrophysiology mapping studies as disk-backed case
 #' bundles. The in-memory R objects are deliberately lightweight S7 objects:
 #' they point to validated files on disk and hold only small manifest/index
 #' metadata.

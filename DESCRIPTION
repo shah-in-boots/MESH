@@ -1,5 +1,5 @@
-Package: mesh
-Title: Mapping Electrophysiology Shells
+Package: MESH
+Title: Maps of Electroanatomical Shells
 Version: 0.0.0.9000
 Authors@R: 
     person("Anish S.", "Shah", , "shah.in.boots@gmail.com", role = c("aut", "cre", "cph"),

@@ -1,3 +1,3 @@
-test_that("mesh namespace loads", {
-  expect_true(requireNamespace("mesh", quietly = TRUE))
+test_that("MESH namespace loads", {
+  expect_true(requireNamespace("MESH", quietly = TRUE))
 })

@@ -1,8 +1,8 @@
-# mesh Blueprint
+# MESH Blueprint
 
 ## Purpose
 
-mesh should store electroanatomical mapping data as vendor-agnostic,
+MESH should store electroanatomical mapping data as vendor-agnostic,
 disk-backed case bundles. R objects should remain lightweight handles to
 validated files on disk, not in-memory containers for full maps, meshes, or
 signal matrices.
@@ -74,25 +74,25 @@ vendor:
 
 ## Necessary And Potential File Types
 
-This section is the current guide for the file types mesh should support in a
-vendor-agnostic bundle. "Canonical" means mesh should read and write it as part
+This section is the current guide for the file types MESH should support in a
+vendor-agnostic bundle. "Canonical" means MESH should read and write it as part
 of the durable bundle contract. "Optional" means useful for performance,
 interoperability, or debugging, but not the primary truth.
 
-| File type | Status | Role in mesh bundles |
+| File type | Status | Role in MESH bundles |
 | --- | --- | --- |
 | `*.json` | Canonical | Small metadata and manifests: bundle version, case metadata, map metadata, coordinate-frame definitions, schema version, de-identification flags, import provenance, checksum manifests, and references to partitioned datasets. JSON is easy to validate, diff, and read before loading any large data. |
 | `*.parquet` | Canonical | Columnar tabular data: map index, coordinate frames, vertices, faces, mapping points, annotations, point measurements, electrode/channel index tables, signal trace indexes, surface maps, lesion summaries, and ablation time-series tables. Parquet is the default storage format for out-of-memory R workflows through Arrow and DuckDB. |
 | Arrow dataset directories | Canonical pattern | Large logical tables should be stored as directories of partitioned Parquet files, not necessarily one monolithic file. Likely partitions: `map_id`, `signal_kind`, `channel_id`, `point_id` batches, or acquisition blocks. |
 | `*.arrow` / `*.feather` | Potential canonical for signals | Arrow IPC/Feather can be faster for repeated local reads of dense signal chunks. Use only where Parquet row-group access is too slow or awkward for EGM/ECG matrices. If adopted, keep a Parquet trace index as the discoverable table of contents. |
 | `*.duckdb` | Optional cache/index | A local DuckDB database can accelerate joins and ad hoc queries across Parquet datasets. It should be rebuildable from canonical JSON/Parquet/Arrow files and should not be the only copy of any data. |
-| `*.xml` | Optional interchange/provenance | Useful for compatibility with PyCEPS-style serialized study data or vendor exports that are XML-like. XML should not be the preferred mesh canonical format unless preserving an original vendor or tool artifact. |
-| `*.vtk` / `*.vtp` | Optional export | Geometry and surface-map interchange for visualization tools. VTK files should be generated from canonical geometry and field tables, not treated as the only source of mesh truth. |
+| `*.xml` | Optional interchange/provenance | Useful for compatibility with PyCEPS-style serialized study data or vendor exports that are XML-like. XML should not be the preferred MESH canonical format unless preserving an original vendor or tool artifact. |
+| `*.vtk` / `*.vtp` | Optional export | Geometry and surface-map interchange for visualization tools. VTK files should be generated from canonical geometry and field tables, not treated as the only source of MESH truth. |
 | `*.pts`, `*.elem`, `*.dat`, `*.igb` | Optional export | openCARP-compatible outputs used by PyCEPS. Store under `exports/opencarp/` when generated. They are important interoperability targets but should be reproducible from canonical bundle files. |
 | `*.csv` / `*.tsv` | Optional debug/import | Acceptable for human inspection, test fixtures, and simple vendor importer staging. Avoid using delimited text as the canonical representation for large numeric arrays, meshes, or signals. |
 | `*.zip` or vendor folders | Optional quarantined source | Original proprietary exports may be referenced or retained under `source/` when allowed. The canonical bundle must not require the proprietary archive to be present for normal reading. |
 | `*.rds`, `*.rda`, `*.RData` | Avoid as canonical | Useful only for temporary R-specific caches. These formats are not language-neutral and should not define the vendor-agnostic storage contract. |
-| `*.mat`, vendor binaries | Avoid as canonical | Import targets only. Preserve as source provenance if legally and practically appropriate, but convert to mesh canonical files for analysis. |
+| `*.mat`, vendor binaries | Avoid as canonical | Import targets only. Preserve as source provenance if legally and practically appropriate, but convert to MESH canonical files for analysis. |
 
 ## Proposed Bundle Layout
 
