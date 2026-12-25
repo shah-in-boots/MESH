@@ -13,11 +13,17 @@ mesh_recordings(x, map_id = NULL)
 }
 \value{
 \code{NULL} when the map holds no recordings, otherwise a list with
-\code{path} (the \code{.hea} file), \code{sample_rate}, \code{points} (one row per point with
-\code{point_id}, 0-based \code{start_sample}, and \code{n_samples}), and \code{traces}, the
-complete trace table with the vendor's channel names.
+\itemize{
+\item \code{points}: one row per point that has a recording, with \code{point_id},
+\code{recording_id}, \code{path} (the \code{.hea} file), \code{sample_rate}, \code{n_samples},
+and \code{study_time}, the second at which the recording began;
+\item \code{traces}: one row per point and role (\verb{MAP BI}, \verb{MAP UNI1}, \verb{MAP UNI2},
+\code{REF}), with the \code{channel} of the record that played it;
+\item \code{channels}: every channel of those recordings and its \code{signal_kind}.
+}
 }
 \description{
-The recordings of a map are one WFDB record. This gives its path, which any
-WFDB reader can open, and where in it each mapping point lies.
+Each recording is a WFDB record, which any WFDB reader can open. Several
+points can share one. This gives, for each mapping point, the record it was
+taken from and the channels it was measured on.
 }

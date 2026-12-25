@@ -33,7 +33,10 @@ fake_carto_channels <- c(
   "I", "II", "III", "aVR", "aVL", "aVF", paste0("V", 1:6)
 )
 
-write_fake_carto <- function(root, version = "4.0", points = 3L) {
+# `moment` says which moment each point was taken from; points of one moment
+# carry the same recording, as real exports do
+write_fake_carto <- function(root, version = "4.0", points = 3L,
+                             moment = seq_len(points)) {
   shell <- fake_shell()
   # one deleted vertex and one hidden triangle, both of which must go
   vertices <- rbind(shell$vertices, c(99, 99, 99))
@@ -95,14 +98,15 @@ write_fake_carto <- function(root, version = "4.0", points = 3L) {
     lat <- if (i == points) 2400L else 2000L + 10L * i
     crlf(c(
       sprintf('<Point ID="%d">', ids[[i]]),
-      sprintf('<Annotations StartTime="0" Reference_Annotation="2000" Map_Annotation="%d" />', lat),
+      sprintf(paste('<Annotations StartTime="%d" Reference_Annotation="2000"',
+                    'Map_Annotation="%d" />'), 5000000L + 10000L * moment[[i]], lat),
       '<WOI From="-100" To="120" />',
       sprintf('<Voltages Unipolar="%.2f" Bipolar="%.2f" />', 5 + i, i / 2),
       '<Impedances Number="0" />',
       sprintf('<ECG FileName="1-LV_P%d_ECG_Export.txt" %s />', ids[[i]], named),
       "</Point>"
     ), file.path(root, sprintf("1-LV_P%d_Point_Export.xml", ids[[i]])))
-    counts <- fake_counts(length(fake_carto_channels), i)
+    counts <- fake_counts(length(fake_carto_channels), moment[[i]])
     crlf(c(
       paste0("ECG_Export_", version),
       "Raw ECG to MV (gain) = 0.003000",
@@ -119,6 +123,10 @@ write_fake_carto <- function(root, version = "4.0", points = 3L) {
     "Session ChannelID SiteIndex X Y Z DurationTime AverageForce MaxPower FTI",
     "1 1 1 1.5 2.5 3.5 30.0 12.0 35 360"
   ), file.path(root, "VisiTagExport", "Sites.txt"))
+  crlf(c(
+    "Session ChannelID SiteIndex FirstPosTimeStamp LastPosTimeStamp",
+    "1 1 1 5060000 5090000"
+  ), file.path(root, "VisiTagExport", "AblationSites.txt"))
   invisible(root)
 }
 
@@ -234,7 +242,7 @@ write_fake_ensite_x <- function(root) {
 
 # The layout software 3.1 writes: a plain and a mapped copy of the shell, one
 # table per value for the same map, and references exported without samples
-write_fake_ensite_x3 <- function(root) {
+write_fake_ensite_x3 <- function(root, study_seconds = 0) {
   mapped <- file.path(root, "Contact_Mapping_Model.xml")
   fake_ensite_geometry(mapped)
   lines <- sub("\r$", "", readLines(mapped))
@@ -265,7 +273,7 @@ write_fake_ensite_x3 <- function(root) {
     )
     body <- vapply(1:3, function(i) paste(c(
       "A1-A2", "A1-A2", "1-2", 1, i, where[i, ], values[[i]], valid[[i]],
-      100, -5, -200, 0, "invalid", 20, ticks[[i]],
+      sprintf("%.3f", 1700000100 + study_seconds), -5, -200, 0, "invalid", 20, ticks[[i]],
       if (metric == "LAT") 20 - 2 * i else rep(5, ticks[[i]]), ""
     ), collapse = ","), "")
     crlf(c(head(c(paste0("Map type:,", type), "# mapping pts:,3")),
@@ -275,9 +283,9 @@ write_fake_ensite_x3 <- function(root) {
   table("CFEmean_bi", "CFE mean", c(30, 500, 40), c(1, 0, 1), c(1, 0, 4))
   table("LAT_bi", "LAT", c(-1, -2, -3))
   table("PP_bi", "P-P", c(0.5, 1, 1.5))
-  wave <- function(file, name, samples) {
+  wave <- function(file, name, samples, scale = 1) {
     body <- vapply(1:3, function(i) paste(c(
-      "A1-A2", 1, i, 99, 100, round(i * sin(seq_len(samples) / 4), 4), ""
+      "A1-A2", 1, i, sprintf("%.3f", 1700000099.985 + study_seconds), 100, round(scale * i * sin(seq_len(samples) / 4), 4), ""
     ), collapse = ","), "")
     crlf(c(head(c(paste0("Wave name:,", name), "Sample rate:,2000.00",
                   "# mapping pts:,3",
@@ -288,20 +296,44 @@ write_fake_ensite_x3 <- function(root) {
          file.path(root, "Contact_Mapping", file))
   }
   wave("Wave_rov.csv", "rov", 40L)
-  wave("Wave_uni_distal.csv", "uni_corner", 40L)
+  wave("Wave_uni_distal.csv", "uni_corner", 40L, 0.7)
   wave("Wave_refs.csv", "refs", 0L)
   invisible(root)
 }
 
+# What EnSite X exports beside a map: the bare surface, the lesions, and no map.
+# The export was made at 22:15:00 local time, absolute second 1700003700.
+write_fake_ensite_lesions <- function(root) {
+  write_fake_ensite_x3(root)
+  unlink(file.path(root, c("Contact_Mapping", "Contact_Mapping_Model.xml")),
+         recursive = TRUE)
+  crlf(c(
+    "Export End Time (h:m:s.msec): 22:15:00.500",
+    "Export End Time (secs usecs): 1700003700 500000",
+    "Number of samples,0"
+  ), file.path(root, "ECG_Waveforms_Raw.csv"))
+  crlf(c(
+    "Export Start Time (secs usecs): n/a", "Text : label", "",
+    paste0("Text,Type,Surface,x,y,z,xt,yt,zt,xw,yw,zw,Proj Distance,Display,",
+           "Visible,R,G,B,Diameter,Timestamp,Annotation,"),
+    "1,3DP,LV,1.5,2.5,3.5,1,2,3,1,2,3,0.5,1,1,9,9,9,4.0,21:15:10.000,"
+  ), file.path(root, "Lesions.csv"))
+  crlf(c(
+    "# of lesions,1", "",
+    paste0("RF Episode,Lesion ID,Date,Start Time,End Time,Duration,",
+           "Is Transition,X,Y,Z,Energy,Avg Power,Avg Contact Force (g)"),
+    "1,1,2023-11-14,21:20:00.000,21:20:30.000,30,0,4,5,6,900,30,11",
+    "1,2,2023-11-14,21:20:30.000,21:20:31.000,1,1,NaN,NaN,NaN,30,30,2"
+  ), file.path(root, "AutoMarkSummaryList.csv"))
+  invisible(root)
+}
+
+# What one point was recorded on, by role or by surface lead
 point_samples <- function(x, map, point, channel) {
   recordings <- mesh_recordings(x, map)
-  header <- readLines(recordings$path)
-  channels <- sub("^points.dat 16 \\S+ 16 0 0 0 0 ", "", header[-1])
-  data <- readBin(
-    file.path(dirname(recordings$path), "points.dat"), "integer",
-    n = 1e7, size = 2L, endian = "little"
-  )
-  data <- matrix(data, ncol = length(channels), byrow = TRUE) / (1000 / 3)
-  at <- recordings$points[recordings$points$point_id == point, ]
-  data[at$start_sample + seq_len(at$n_samples), match(channel, channels)]
+  traces <- recordings$traces
+  at <- traces$point_id == point & traces$role == channel
+  if (any(at)) channel <- traces$channel[at]
+  record <- recordings$points$path[recordings$points$point_id == point]
+  unname(.mesh_read_record(record)[, channel])
 }

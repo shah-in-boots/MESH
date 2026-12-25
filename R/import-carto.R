@@ -9,6 +9,7 @@
 #   <map>_<point>_Point_Export.xml           annotations, voltages, ECG file
 #   <map>_<point>_ECG_Export.txt             2500 samples at 1 kHz, all channels
 #   VisiTagExport/Sites.txt                  ablation sites
+#   VisiTagExport/AblationSites.txt          when each site began
 
 .mesh_carto_rate <- 1000
 
@@ -36,7 +37,6 @@
     }
     nodes <- nodes[names %in% maps]
   }
-  sites <- .mesh_carto_sites(root)
   read <- lapply(nodes, function(node) {
     name <- xml2::xml_attr(node, "Name")
     file <- .mesh_carto_mesh_file(root, node, name)
@@ -52,14 +52,18 @@
     }
     c(
       list(name = name), shell,
-      .mesh_carto_points(root, node, name, signals),
-      list(lesions = sites)
+      .mesh_carto_points(root, node, name)
     )
   })
+  read <- Filter(Negate(is.null), read)
+  say("Finding which points share a recording")
+  read <- .mesh_carto_recordings(root, read, signals)
   list(
     system = "CARTO 3",
     deidentification = "unknown",
-    maps = Filter(Negate(is.null), read)
+    maps = read$maps,
+    recordings = read$recordings,
+    lesions = .mesh_carto_sites(root)
   )
 }
 
@@ -142,7 +146,7 @@
   )
 }
 
-.mesh_carto_points <- function(root, node, name, signals) {
+.mesh_carto_points <- function(root, node, name) {
   units <- c(
     bipolar_voltage = "mV", unipolar_voltage = "mV", lat = "ms",
     impedance = "ohm", force = "g"
@@ -191,7 +195,7 @@
       unipolar_voltage = column("unipolar", NA_real_),
       lat = lat
     ),
-    signals = if (signals) .mesh_carto_signals(root, details)
+    details = details
   )
 }
 
@@ -200,7 +204,7 @@
     reference = NA_real_, map = NA_real_, woi_start = NA_real_,
     woi_end = NA_real_, bipolar = NA_real_, unipolar = NA_real_,
     ecg = NA_character_, bi = NA_character_, uni = NA_character_,
-    ref = NA_character_
+    ref = NA_character_, start = NA_real_
   )
   if (is.na(file) || !file.exists(file.path(root, file))) {
     return(empty)
@@ -221,12 +225,14 @@
     # Export 4.1 names the channels here; 4.0 names them in the ECG file
     bi = get("./ECG", "BipolarMappingChannel"),
     uni = get("./ECG", "UnipolarMappingChannel"),
-    ref = get("./ECG", "ReferenceChannel")
+    ref = get("./ECG", "ReferenceChannel"),
+    # one clock runs through the whole study
+    start = number("./Annotations", "StartTime") / 1000
   )
 }
 
 .mesh_carto_ecg_header <- function(file) {
-  top <- readLines(file, n = 6L, warn = FALSE, encoding = "bytes")
+  top <- readLines(file, n = 12L, warn = FALSE, encoding = "bytes")
   top <- sub("\r$", "", top, useBytes = TRUE)
   gain <- grep("^raw", top, ignore.case = TRUE, useBytes = TRUE)
   names_line <- grep("\\([0-9]+\\)", top, useBytes = TRUE)
@@ -251,56 +257,90 @@
     gain = as.double(sub(".*=", "", top[[gain[[1]]]], useBytes = TRUE)),
     skip = names_line,
     channels = trimws(sub("\\([0-9]+$", "", raw, useBytes = TRUE)),
+    begins = top[-seq_len(names_line)],
     bi = named("Bipolar Mapping"),
     uni = named("Unipolar Mapping"),
     ref = named("Reference")
   )
 }
 
-.mesh_carto_signals <- function(root, details) {
-  files <- vapply(details, `[[`, "", "ecg")
-  paths <- file.path(root, files)
-  usable <- which(!is.na(files) & file.exists(paths))
+# Points taken from one moment, by several electrodes or for several maps, each
+# come with a full copy of the same ECG file. A moment is told by its start
+# time, and by the first samples in case a system wrote no usable time.
+.mesh_carto_recordings <- function(root, maps, signals) {
+  count <- vapply(maps, function(map) nrow(map$points), 0L)
+  details <- unlist(lapply(maps, `[[`, "details"), recursive = FALSE)
+  maps <- lapply(maps, function(map) map[names(map) != "details"])
+  files <- file.path(root, vapply(details, `[[`, "", "ecg"))
+  heads <- lapply(files, function(file) {
+    if (file.exists(file)) .mesh_carto_ecg_header(file)
+  })
+  usable <- which(!vapply(heads, is.null, NA))
   if (!length(usable)) {
-    return(NULL)
+    return(list(maps = maps, recordings = NULL))
   }
-  first <- .mesh_carto_ecg_header(paths[[usable[[1]]]])
-  if (is.null(first)) {
-    return(NULL)
-  }
-  # The coronary sinus is in every file and is what an EP study also records
-  sinus <- grep("^CS.*-", first$channels, value = TRUE)
-  roles <- c("MAP BI", "MAP UNI1", "MAP UNI2", "REF", .mesh_surface_leads, sinus)
+  start <- vapply(details, `[[`, 0, "start")
+  key <- vapply(usable, function(i) {
+    paste(c(start[[i]], heads[[i]]$channels, heads[[i]]$begins), collapse = "\r")
+  }, "")
+  recording <- rep(NA_integer_, length(details))
+  recording[usable] <- match(key, unique(key))
+  first <- usable[!duplicated(key)]
 
-  list(
-    rate = .mesh_carto_rate,
-    channels = roles,
-    read = function(i) {
-      if (!i %in% usable) {
-        return(NULL)
-      }
-      header <- .mesh_carto_ecg_header(paths[[i]])
-      if (is.null(header)) {
-        return(NULL)
-      }
-      pick <- function(field) {
-        named <- details[[i]][[field]]
-        if (is.na(named)) header[[field]] else named
-      }
-      bi <- pick("bi")
-      uni <- .mesh_carto_unipoles(bi, pick("uni"))
-      source <- c(bi, uni, pick("ref"), .mesh_surface_leads, sinus)
-      at <- match(source, header$channels)
-      data <- as.matrix(data.table::fread(
-        paths[[i]], skip = header$skip, header = FALSE,
-        select = sort(unique(at[!is.na(at)])), showProgress = FALSE
-      ))
-      columns <- match(at, sort(unique(at[!is.na(at)])))
-      out <- matrix(NA_real_, nrow(data), length(roles))
-      out[, !is.na(at)] <- data[, columns[!is.na(at)]] * header$gain
-      source[is.na(at)] <- NA
-      structure(out, source = source)
+  # The electrodes each point was mapped with
+  roles <- c("MAP BI", "MAP UNI1", "MAP UNI2", "REF")
+  traces <- do.call(rbind, lapply(usable, function(i) {
+    pick <- function(field) {
+      named <- details[[i]][[field]]
+      if (is.na(named)) heads[[i]][[field]] else named
     }
+    bi <- pick("bi")
+    channel <- c(bi, .mesh_carto_unipoles(bi, pick("uni")), pick("ref"))
+    here <- channel %in% heads[[i]]$channels
+    data.frame(
+      point = rep(i, sum(here)), role = roles[here], channel = channel[here]
+    )
+  }))
+  used <- split(traces$channel, recording[traces$point])
+
+  # in time order, whatever order the maps came in
+  order <- order(start[first])
+  recording <- match(recording, order)
+  used <- used[as.character(order)]
+  first <- first[order]
+
+  last <- cumsum(count)
+  for (m in seq_along(maps)) {
+    rows <- last[[m]] - count[[m]] + seq_len(count[[m]])
+    maps[[m]]$points$recording <- recording[rows]
+    if (signals) {
+      own <- traces[traces$point %in% rows, ]
+      own$point <- match(own$point, rows)
+      maps[[m]]$traces <- own
+    }
+  }
+  list(
+    maps = maps,
+    recordings = list(
+      time = start[first],
+      rate = .mesh_carto_rate,
+      read = if (signals) function(k) {
+        header <- heads[[first[[k]]]]
+        # The coronary sinus is what an EP study also records
+        sinus <- grep("^CS.*-", header$channels, value = TRUE)
+        wanted <- unique(c(used[[k]], .mesh_surface_leads, sinus))
+        at <- match(wanted, header$channels)
+        wanted <- wanted[!is.na(at)]
+        at <- at[!is.na(at)]
+        data <- as.matrix(data.table::fread(
+          files[[first[[k]]]], skip = header$skip, header = FALSE,
+          select = sort(at), showProgress = FALSE
+        ))
+        data <- data[, order(order(at)), drop = FALSE] * header$gain
+        dimnames(data) <- list(NULL, wanted)
+        data
+      }
+    )
   )
 }
 
@@ -338,6 +378,19 @@
   )
   for (column in intersect(names(keep), names(sites))) {
     out[[keep[[column]]]] <- as.double(sites[[column]])
+  }
+  # When each site began is in a file of its own, on the clock of the points
+  key <- c("Session", "ChannelID", "SiteIndex")
+  file <- file.path(root, "VisiTagExport", "AblationSites.txt")
+  if (file.exists(file) && all(key %in% names(sites))) {
+    times <- tryCatch(
+      utils::read.table(file, header = TRUE, fill = TRUE, check.names = FALSE),
+      error = function(e) NULL
+    )
+    if (all(c(key, "FirstPosTimeStamp") %in% names(times))) {
+      at <- match(do.call(paste, sites[key]), do.call(paste, times[key]))
+      out$time <- as.double(times$FirstPosTimeStamp[at]) / 1000
+    }
   }
   out
 }

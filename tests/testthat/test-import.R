@@ -32,6 +32,44 @@ test_that("a CARTO export becomes a valid bundle", {
   }
 })
 
+test_that("points taken from one moment share one stored recording", {
+  # the second and third points are one moment, exported in full twice
+  root <- write_fake_carto(withr::local_tempdir(), points = 4L,
+                           moment = c(3, 1, 1, 2))
+  dest <- file.path(withr::local_tempdir(), "case.cmesh")
+  mesh <- mesh_import(root, dest)
+  expect_length(list.files(file.path(dest, "signals"), "\\.dat$"), 3)
+  points <- mesh_shell(mesh)$points
+  # study time starts at the first recording, and they are numbered in order
+  expect_equal(points$recording_id, c("r3", "r1", "r1", "r2"))
+  expect_equal(points$study_time, c(20, 0, 0, 10))
+  expect_equal(point_samples(mesh, NULL, "p3", "II"),
+               point_samples(mesh, NULL, "p2", "II"))
+  # the site began 60 s after the study clock read 5000 s
+  expect_equal(mesh_shell(mesh)$lesions$study_time, 50)
+  clocks <- mesh_collect(mesh, "clocks")
+  expect_equal(clocks$source_origin, 5010)
+  # times are kept without the signals too
+  bare <- mesh_import(root, file.path(dirname(dest), "bare.cmesh"), signals = FALSE)
+  expect_equal(mesh_shell(bare)$points$study_time, c(20, 0, 0, 10))
+  expect_null(mesh_recordings(bare))
+})
+
+test_that("chamber and rhythm come from a clear map name or from the user", {
+  expect_equal(.mesh_name_context("1-LV PVC"), list(chamber = "LV", rhythm = "PVC"))
+  expect_equal(.mesh_name_context("2-RV sinus at apex")$rhythm, NA_character_)
+  expect_equal(.mesh_name_context("LA to RA")$chamber, NA_character_)
+  expect_equal(.mesh_name_context("RELVAX SR2")$chamber, NA_character_)
+  mesh <- mesh_import(write_fake_carto(withr::local_tempdir()),
+                      file.path(withr::local_tempdir(), "case.cmesh"))
+  expect_equal(mesh@map_index$chamber, "LV")
+  expect_equal(mesh@map_index$chamber_source, "map name")
+  mesh <- mesh_describe_map(mesh, rhythm = "PVC")
+  expect_equal(mesh@map_index$rhythm, "PVC")
+  expect_equal(mesh@map_index$rhythm_source, "user")
+  expect_equal(mesh@map_index$chamber, "LV")
+})
+
 test_that("the vendor's study name is not carried into the bundle", {
   root <- write_fake_carto(withr::local_tempdir())
   dest <- file.path(withr::local_tempdir(), "case.cmesh")
@@ -84,7 +122,7 @@ test_that("an EnSite X export becomes a valid bundle", {
   shell <- mesh_shell(mesh)
   expect_equal(shell$points$lat, c(1, 2, 3))
   expect_equal(shell$points$force, c(NA, 12, 13))
-  expect_equal(mesh_recordings(mesh)$sample_rate, 2000)
+  expect_equal(mesh_recordings(mesh)$points$sample_rate, rep(2000, 3))
   expect_equal(point_samples(mesh, NULL, "p1", "MAP BI"),
                sin(seq_len(40) / 4), tolerance = 2e-3)
   expect_equal(point_samples(mesh, NULL, "p2", "MAP UNI1"),
@@ -109,6 +147,15 @@ test_that("the tables of one EnSite X map become one map", {
   # the ticks are 5 ms, or 10 samples, early
   expect_equal(shell$points$reference_sample, rep(30, 3))
   expect_equal(shell$points$lat_sample, c(28, 26, 24))
+  # one freeze group is one recording, and equal names stay apart in it
+  expect_equal(shell$points$recording_id, rep("r1", 3))
+  channels <- mesh_recordings(mesh)$channels
+  expect_equal(nrow(channels), 6)
+  expect_false(anyDuplicated(channels$channel) > 0)
+  expect_equal(mesh_collect(mesh, "clocks")$source_origin, 1700000099.985)
+  bare <- mesh_import(root, file.path(withr::local_tempdir(), "bare.cmesh"),
+                      signals = FALSE)
+  expect_equal(mesh_collect(bare, "clocks")$source_origin, 1700000099.985)
   expect_equal(point_samples(mesh, NULL, "p2", "MAP BI"),
                2 * sin(seq_len(40) / 4), tolerance = 2e-3)
 })

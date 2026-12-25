@@ -54,14 +54,32 @@ one point XML and ECG text file per mapping point).
 Rhythmia is not supported yet.
 }
 
-\section{Signals}{
+\section{What is stored}{
 
-The recordings of one map are stored end to end in one 16-bit WFDB record,
-\code{signals/points.hea} and \code{signals/points.dat}. The \code{traces} table says at
-which sample each mapping point starts. Channels are stored by role, because
-the mapping electrode pair changes from point to point: \verb{MAP BI}, \verb{MAP UNI1},
-\verb{MAP UNI2}, \code{REF}, then the surface leads and the coronary sinus. The
-vendor's own channel name is kept in \code{traces}.
+A study is one patient's procedure. It holds maps, and each map has its own
+chamber, rhythm, surface, and points. What the systems record is kept once,
+at study level, because one recording often gives several points and can
+serve more than one map:
+\itemize{
+\item \code{recordings}: one row per moment recorded, with the time it began. Its
+channels are one 16-bit WFDB record, \code{signals/r1.hea} and \code{signals/r1.dat},
+under the vendor's own channel names.
+\item \code{mapping_points}: each point names the recording it was taken from.
+\item \code{traces}: the part each channel played for a point, because the mapping
+electrode pair changes from point to point: \verb{MAP BI}, \verb{MAP UNI1},
+\verb{MAP UNI2}, \code{REF}. Surface leads belong to the recording as a whole.
+\item \code{clocks}: how each system's time relates to study time, which starts at
+zero with the first recording. See \code{\link[=mesh_set_clock]{mesh_set_clock()}}.
+}
+
+Further exports of the same procedure join the study with \code{\link[=mesh_add]{mesh_add()}}.
+}
+
+\section{Chamber and rhythm}{
+
+No supported export states them. They are taken from the map's name when it
+holds one clear abbreviation (such as \code{LV} or \code{PVC}), and are otherwise
+missing. Set or correct them with \code{\link[=mesh_describe_map]{mesh_describe_map()}}.
 }
 
 \section{Privacy}{
@@ -69,5 +87,8 @@ vendor's own channel name is kept in \code{traces}.
 A vendor export can carry a patient name in its study name and file names.
 The study name is not copied. Map names are copied, and the manifest
 reports the de-identification status as \code{"unknown"} for vendor exports.
+Times are stored from the first recording. The system's own time at that
+moment, which for EnSite is a calendar date, is kept only in
+\code{clocks$source_origin}; set it to \code{NA} before sharing a bundle.
 }
 

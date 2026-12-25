@@ -25,22 +25,28 @@
   records <- paste0("P", points$Point)
   labels <- lapply(records, function(record) .mesh_argo_label(root, record))
 
-  recordings <- NULL
-  if (signals) {
-    if (!requireNamespace("EGM", quietly = TRUE)) {
-      stop("Reading ARGO signals needs the EGM package.", call. = FALSE)
+  if (signals && !requireNamespace("EGM", quietly = TRUE)) {
+    stop("Reading ARGO signals needs the EGM package.", call. = FALSE)
+  }
+  # The dataset gives no times, so points are not known to share a recording
+  recordings <- list(
+    time = rep(NA_real_, length(records)),
+    rate = 1000,
+    read = if (signals) function(k) {
+      signal <- as.data.frame(EGM::read_signal(
+        records[[k]], record_dir = root, units = "physical"
+      ))[-1]
+      as.matrix(signal[c(names(signal)[1:3], .mesh_surface_leads)])
     }
-    recordings <- list(
-      rate = 1000,
-      channels = c("MAP BI", "MAP UNI1", "MAP UNI2", .mesh_surface_leads),
-      read = function(i) {
-        signal <- as.data.frame(EGM::read_signal(
-          records[[i]], record_dir = root, units = "physical"
-        ))[-1]
-        source <- c(names(signal)[1:3], .mesh_surface_leads)
-        structure(unname(as.matrix(signal[source])), source = source)
-      }
-    )
+  )
+  traces <- if (signals) {
+    do.call(rbind, lapply(seq_along(records), function(i) {
+      header <- EGM::read_header(records[[i]], record_dir = root)
+      data.frame(
+        point = i, role = c("MAP BI", "MAP UNI1", "MAP UNI2"),
+        channel = as.character(header$label)[1:3]
+      )
+    }))
   }
   list(
     system = "CARTO 3",
@@ -49,15 +55,19 @@
       name = name,
       vertices = shell$vertices, faces = shell$faces, fields = shell$fields,
       units = c(bipolar_voltage = "mV", lat = "ms"),
-      points = data.frame(vendor_id = records, points[c("X", "Y", "Z")]) |>
-        stats::setNames(c("vendor_id", "x", "y", "z")),
+      points = data.frame(
+        vendor_id = records,
+        x = points$X, y = points$Y, z = points$Z,
+        recording = seq_along(records)
+      ),
       annotations = do.call(rbind, labels),
       measurements = NULL,
-      lesions = if (!is.null(lesions)) {
-        stats::setNames(lesions, c("x", "y", "z"))
-      },
-      signals = recordings
-    ))
+      traces = traces
+    )),
+    recordings = recordings,
+    lesions = if (!is.null(lesions)) {
+      stats::setNames(lesions, c("x", "y", "z"))
+    }
   )
 }
 

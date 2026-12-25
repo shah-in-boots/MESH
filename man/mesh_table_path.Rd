@@ -24,11 +24,12 @@ An absolute path.
 Resolve a canonical table path
 }
 \details{
-Study tables: \code{maps}, \code{coordinate_frames}, \code{imports}, and \code{checksums}.
+Study tables: \code{maps}, \code{coordinate_frames}, \code{clocks}, \code{recordings},
+\code{channels}, \code{lesions}, \code{lesion_timeseries}, \code{rf_indices}, \code{ablation_grid},
+\code{imports}, and \code{checksums}.
 
 Per-map tables: \code{vertices}, \code{faces}, \code{normals}, \code{boundaries}, \code{labels},
 \code{mapping_points}, \code{point_annotations}, \code{point_measurements},
 \code{electrode_positions}, \code{traces}, \code{signal_samples}, \code{surface_fields},
-\code{point_fields}, \code{interpolation_provenance}, \code{lesions},
-\code{lesion_timeseries}, \code{rf_indices}, and \code{ablation_grid}.
+\code{point_fields}, and \code{interpolation_provenance}.
 }

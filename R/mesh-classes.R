@@ -19,6 +19,9 @@
 #'   manifest.json
 #'   maps.parquet
 #'   coordinate_frames.parquet
+#'   clocks.parquet                 (optional)
+#'   signals/recordings.parquet     (optional)
+#'   ablation/lesions.parquet       (optional)
 #'   maps/
 #'     {map_id}/
 #'       map.json
@@ -26,6 +29,10 @@
 #'       geometry/faces.parquet
 #'       points/mapping_points.parquet
 #' ```
+#'
+#' A bundle is one patient's study. What belongs to the procedure as a whole
+#' (recordings, clocks, ablation) is at the top, and what belongs to one map is
+#' in that map's folder.
 #'
 #' Optional reserved tables are validated when present. Signal sample Parquet
 #' files require `trace_id`, `sample_index`, and `value` columns.
@@ -313,13 +320,14 @@ mesh_refresh <- function(x) {
 #' @param must_exist Require the resolved file or directory to exist.
 #'
 #' @details
-#' Study tables: `maps`, `coordinate_frames`, `imports`, and `checksums`.
+#' Study tables: `maps`, `coordinate_frames`, `clocks`, `recordings`,
+#' `channels`, `lesions`, `lesion_timeseries`, `rf_indices`, `ablation_grid`,
+#' `imports`, and `checksums`.
 #'
 #' Per-map tables: `vertices`, `faces`, `normals`, `boundaries`, `labels`,
 #' `mapping_points`, `point_annotations`, `point_measurements`,
 #' `electrode_positions`, `traces`, `signal_samples`, `surface_fields`,
-#' `point_fields`, `interpolation_provenance`, `lesions`,
-#' `lesion_timeseries`, `rf_indices`, and `ablation_grid`.
+#' `point_fields`, and `interpolation_provenance`.
 #'
 #' @return An absolute path.
 #' @export
@@ -615,6 +623,13 @@ mesh_write_samples <- function(
 .mesh_study_table_paths <- c(
   maps = "maps.parquet",
   coordinate_frames = "coordinate_frames.parquet",
+  clocks = "clocks.parquet",
+  recordings = "signals/recordings.parquet",
+  channels = "signals/channels.parquet",
+  lesions = "ablation/lesions.parquet",
+  lesion_timeseries = "ablation/lesion_timeseries.parquet",
+  rf_indices = "ablation/rf_indices.parquet",
+  ablation_grid = "ablation/grid.parquet",
   imports = "provenance/imports.parquet",
   checksums = "provenance/checksums.parquet"
 )
@@ -634,11 +649,7 @@ mesh_write_samples <- function(
   signal_samples = "signals/samples",
   surface_fields = "fields/surface_fields.parquet",
   point_fields = "fields/point_fields.parquet",
-  interpolation_provenance = "fields/interpolation_provenance.parquet",
-  lesions = "ablation/lesions.parquet",
-  lesion_timeseries = "ablation/lesion_timeseries.parquet",
-  rf_indices = "ablation/rf_indices.parquet",
-  ablation_grid = "ablation/grid.parquet"
+  interpolation_provenance = "fields/interpolation_provenance.parquet"
 )
 
 # Minimum study table schemas
@@ -663,7 +674,19 @@ mesh_write_samples <- function(
 # Optional study table schemas
 .mesh_optional_tables <- list(
   "provenance/imports.parquet" = c("import_id"),
-  "provenance/checksums.parquet" = c("path", "algorithm", "checksum")
+  "provenance/checksums.parquet" = c("path", "algorithm", "checksum"),
+  "clocks.parquet" = c(
+    "clock_id", "system", "source_origin", "study_origin", "rate"
+  ),
+  "signals/recordings.parquet" = c(
+    "recording_id", "clock_id", "clock_time", "sample_rate", "n_samples",
+    "relative_path"
+  ),
+  "signals/channels.parquet" = c("recording_id", "channel", "signal_kind"),
+  "ablation/lesions.parquet" = c("lesion_id"),
+  "ablation/lesion_timeseries.parquet" = c("lesion_id", "time"),
+  "ablation/rf_indices.parquet" = c("lesion_id"),
+  "ablation/grid.parquet" = c("lesion_id")
 )
 
 # Optional map table schemas
@@ -679,11 +702,7 @@ mesh_write_samples <- function(
   ),
   "fields/surface_fields.parquet" = c("field_id"),
   "fields/point_fields.parquet" = c("field_id", "point_id"),
-  "fields/interpolation_provenance.parquet" = c("field_id"),
-  "ablation/lesions.parquet" = c("lesion_id"),
-  "ablation/lesion_timeseries.parquet" = c("lesion_id", "time"),
-  "ablation/rf_indices.parquet" = c("lesion_id"),
-  "ablation/grid.parquet" = c("lesion_id")
+  "fields/interpolation_provenance.parquet" = c("field_id")
 )
 
 .mesh_load_summaries <- function(path) {
@@ -861,6 +880,7 @@ mesh_write_samples <- function(
   }
 
   # Optional study tables when present
+  optional <- list()
   for (relative_path in names(.mesh_optional_tables)) {
     full_path <- file.path(path, relative_path)
     if (!file.exists(full_path)) {
@@ -872,6 +892,14 @@ mesh_write_samples <- function(
       relative_path
     )
     problems <- c(problems, result$problems)
+    optional[[relative_path]] <- result$data
+  }
+  if (validation == "full") {
+    problems <- c(
+      problems,
+      .mesh_validate_recordings(optional, path),
+      .mesh_validate_lesions(optional)
+    )
   }
 
   # Optional metadata and stored schemas
@@ -953,6 +981,11 @@ mesh_write_samples <- function(
         },
         validation = validation
       )
+      if (validation == "full") {
+        map_result <- c(map_result, .mesh_validate_point_recordings(
+          path, map_id, optional[["signals/recordings.parquet"]]$recording_id
+        ))
+      }
       problems <- c(problems, map_result)
     }
   }
@@ -1165,8 +1198,7 @@ mesh_write_samples <- function(
       ),
       .mesh_validate_faces(faces, vertices, map_id),
       .mesh_validate_optional_references(optional, points, map_id),
-      .mesh_validate_signal_samples(optional, sample_tables, map_id),
-      .mesh_validate_lesions(optional, map_id)
+      .mesh_validate_signal_samples(optional, sample_tables, map_id)
     )
   }
 
@@ -1432,15 +1464,69 @@ mesh_write_samples <- function(
   problems
 }
 
-.mesh_validate_lesions <- function(optional, map_id) {
+.mesh_validate_recordings <- function(optional, root) {
+  # Recordings linked to a clock, and their files present
+  clocks <- optional[["clocks.parquet"]]
+  recordings <- optional[["signals/recordings.parquet"]]
+  problems <- character()
+  if (!is.null(clocks)) {
+    problems <- .mesh_validate_id(clocks$clock_id, "clocks.parquet$clock_id")
+  }
+  if (is.null(recordings)) {
+    return(problems)
+  }
+  problems <- c(problems, .mesh_validate_id(
+    recordings$recording_id, "recordings.parquet$recording_id"
+  ))
+  missing <- setdiff(stats::na.omit(recordings$clock_id), clocks$clock_id)
+  if (length(missing)) {
+    problems <- c(problems, sprintf(
+      "`recordings.parquet` references unknown clock_id `%s`.", missing
+    ))
+  }
+  files <- stats::na.omit(recordings$relative_path)
+  files <- files[!file.exists(file.path(root, files))]
+  if (length(files)) {
+    problems <- c(problems, sprintf("Missing recording `%s`.", files))
+  }
+  channels <- optional[["signals/channels.parquet"]]
+  missing <- setdiff(channels$recording_id, recordings$recording_id)
+  if (length(missing)) {
+    problems <- c(problems, sprintf(
+      "`channels.parquet` references unknown recording_id `%s`.", missing
+    ))
+  }
+  problems
+}
+
+.mesh_validate_point_recordings <- function(root, map_id, recording_ids) {
+  # recording_id is an optional column, so it is read on its own
+  file <- file.path(root, "maps", map_id, "points", "mapping_points.parquet")
+  if (!file.exists(file)) {
+    return(character())
+  }
+  schema <- arrow::read_parquet(file, as_data_frame = FALSE)$schema
+  if (!"recording_id" %in% schema$names) {
+    return(character())
+  }
+  used <- arrow::read_parquet(file, col_select = "recording_id")[[1]]
+  missing <- setdiff(stats::na.omit(used), recording_ids)
+  if (length(missing)) {
+    sprintf("Map `%s` points reference unknown recording_id `%s`.",
+            map_id, missing)
+  } else {
+    character()
+  }
+}
+
+.mesh_validate_lesions <- function(optional) {
   # Ablation detail linked to lesion summaries
   lesions <- optional[["ablation/lesions.parquet"]]
   if (is.null(lesions)) {
     return(character())
   }
   problems <- .mesh_validate_id(
-    lesions$lesion_id,
-    paste0("Map `", map_id, "` lesions.parquet$lesion_id")
+    lesions$lesion_id, "lesions.parquet$lesion_id"
   )
   for (table in c(
     "ablation/lesion_timeseries.parquet",
@@ -1456,12 +1542,7 @@ mesh_write_samples <- function(
     if (length(missing)) {
       problems <- c(
         problems,
-        sprintf(
-          "Map `%s` `%s` references unknown lesion_id `%s`.",
-          map_id,
-          table,
-          missing
-        )
+        sprintf("`%s` references unknown lesion_id `%s`.", table, missing)
       )
     }
   }

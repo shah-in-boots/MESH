@@ -15,8 +15,9 @@ mesh_shell(x, map_id = NULL)
 A list with \code{vertices} (a matrix in mm), \code{faces} (a matrix of
 1-based rows of \code{vertices}), \code{fields} (one row per vertex, one column per
 value, such as \code{bipolar_voltage} in mV or \code{lat} in ms), \code{points} (one row
-per mapping point, with its annotations and measurements), and \code{lesions}
-(or \code{NULL}).
+per mapping point, with its annotations, its measurements, and the
+\code{study_time} in seconds at which its recording began), and \code{lesions} (or
+\code{NULL}), those of the study that lie in the map's coordinates.
 }
 \description{
 A whole surface is small enough to hold in memory, unlike the recordings, so

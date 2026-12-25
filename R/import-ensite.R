@@ -50,15 +50,145 @@
   if (!is.null(maps)) {
     read <- Filter(function(map) map$name %in% maps, read)
   }
+  recordings <- .mesh_ensite_recordings(read)
   list(
     system = "EnSite",
     deidentification = "unknown",
-    maps = lapply(read, function(map) {
+    maps = lapply(recordings$maps, function(map) {
       map$units <- c(map$units, shell$units)
       map$units <- map$units[!duplicated(names(map$units))]
       c(map, shell[c("vertices", "faces", "fields")])
-    })
+    }),
+    recordings = recordings$recordings,
+    lesions = .mesh_ensite_lesions(root, files)
   )
+}
+
+# Each map brings recordings of its own; number them through the study. A map
+# carries them as `recorded`: list(time, rate, read) as in the writer's note.
+.mesh_ensite_recordings <- function(maps) {
+  recorded <- lapply(maps, `[[`, "recorded")
+  maps <- lapply(maps, function(map) map[names(map) != "recorded"])
+  count <- vapply(recorded, function(r) length(r$time), 0L)
+  if (!sum(count)) {
+    return(list(maps = maps, recordings = NULL))
+  }
+  rate <- unique(unlist(lapply(recorded, `[[`, "rate")))
+  rate <- rate[!is.na(rate)]
+  if (length(rate) > 1L) {
+    stop("The maps of this export were sampled at different rates; ",
+         "import them one at a time with `maps`.", call. = FALSE)
+  }
+  before <- cumsum(count) - count
+  for (m in seq_along(maps)) {
+    if (count[[m]]) {
+      maps[[m]]$points$recording <- maps[[m]]$points$recording + before[[m]]
+    }
+  }
+  owner <- rep(seq_along(maps), count)
+  readable <- any(!vapply(recorded, function(r) is.null(r$read), NA))
+  list(maps = maps, recordings = list(
+    time = unlist(lapply(recorded, `[[`, "time")),
+    rate = if (length(rate)) rate else NA_real_,
+    read = if (readable) function(k) {
+      read <- recorded[[owner[[k]]]]$read
+      if (is.null(read)) NULL else read(k - before[[owner[[k]]]])
+    }
+  ))
+}
+
+# Lesions the operator placed (Lesions.csv) and those the system marked by
+# itself (AutoMarkSummaryList.csv). Both give the time of day only.
+.mesh_ensite_lesions <- function(root, files) {
+  find <- function(name) {
+    at <- files[basename(files) == name]
+    if (length(at)) file.path(root, at[[1]]) else NA_character_
+  }
+  read <- function(file, first) {
+    if (is.na(file)) {
+      return(NULL)
+    }
+    lines <- readLines(file, warn = FALSE, encoding = "bytes")
+    lines <- sub("\r$", "", lines, useBytes = TRUE)
+    head <- grep(paste0("^\\s*", first, "\\s*,"), lines, useBytes = TRUE)
+    if (!length(head)) {
+      return(NULL)
+    }
+    names <- .mesh_ensite_x_names(lines[[head[[1]]]])
+    rows <- strsplit(lines[-seq_len(head[[1]])], ",", fixed = TRUE)
+    rows <- rows[lengths(rows) >= 10L]
+    if (!length(rows)) {
+      return(NULL)
+    }
+    data <- as.data.frame(t(vapply(
+      rows, `[`, character(length(names)), seq_along(names)
+    )))
+    stats::setNames(data, names)
+  }
+  number <- function(data, name) {
+    if (name %in% names(data)) {
+      suppressWarnings(as.double(data[[name]]))
+    } else {
+      rep(NA_real_, nrow(data))
+    }
+  }
+  placed <- read(find("Lesions.csv"), "Text")
+  marked <- read(find("AutoMarkSummaryList.csv"), "RF Episode")
+  if (is.null(placed) && is.null(marked)) {
+    return(NULL)
+  }
+  clock <- .mesh_ensite_time_of_day(root, files)
+  out <- rbind(
+    if (!is.null(placed)) data.frame(
+      x = number(placed, "x"), y = number(placed, "y"), z = number(placed, "z"),
+      kind = "placed", time = clock(placed[["Timestamp"]]),
+      duration = NA_real_, average_force = NA_real_, max_power = NA_real_
+    ),
+    if (!is.null(marked)) data.frame(
+      x = number(marked, "X"), y = number(marked, "Y"), z = number(marked, "Z"),
+      kind = "automatic", time = clock(marked[["Start Time"]]),
+      duration = number(marked, "Duration"),
+      average_force = number(marked, "Avg Contact Force (g)"),
+      # the list gives the average power only
+      max_power = NA_real_
+    )
+  )
+  # moves from one lesion to the next are listed too, without a position
+  out <- out[!is.na(out$x) & !is.na(out$y) & !is.na(out$z), ]
+  out <- Filter(function(v) !all(is.na(v)), out)
+  if (nrow(out)) out else NULL
+}
+
+# Some files of an export say in their heads both the time of day it was made
+# and the absolute time in seconds. That is what places a lesion's time of day.
+.mesh_ensite_time_of_day <- function(root, files) {
+  seconds <- function(text) {
+    text <- as.character(text)
+    pattern <- "^.*?([0-9]+):([0-9]+):([0-9.]+).*$"
+    out <- rep(NA_real_, length(text))
+    ok <- grepl(pattern, text, perl = TRUE)
+    part <- function(i) {
+      as.double(sub(pattern, paste0("\\", i), text[ok], perl = TRUE))
+    }
+    out[ok] <- 3600 * part(1) + 60 * part(2) + part(3)
+    out
+  }
+  for (file in grep("\\.csv$", files, value = TRUE)) {
+    top <- readLines(file.path(root, file), n = 40L, warn = FALSE,
+                     encoding = "bytes")
+    said <- grep("^Export End Time", top, value = TRUE, useBytes = TRUE)
+    said <- sub("^[^)]*\\)", "", said, useBytes = TRUE)
+    said <- trimws(gsub("^\\s*:|\r$", "", said, useBytes = TRUE))
+    day <- seconds(grep("^[0-9]+:[0-9]+:", said, value = TRUE, useBytes = TRUE))
+    absolute <- grep("^[0-9]{9,}[ ,.]+[0-9]+$", said, value = TRUE, useBytes = TRUE)
+    if (length(day) && length(absolute)) {
+      absolute <- as.double(strsplit(absolute[[1]], "[ ,.]+")[[1]])
+      made <- absolute[[1]] + absolute[[2]] / 1e6
+      # a lesion was made in the day before the export
+      return(function(text) made - (day[[1]] - seconds(text)) %% 86400)
+    }
+  }
+  function(text) rep(NA_real_, length(text))
 }
 
 .mesh_read_ensite_geometry <- function(file) {
@@ -155,43 +285,54 @@
   reference <- (window - (number("end time") - number("ref LAT"))) * rate
   local <- (window - (number("end time") - number("rov LAT"))) * rate
 
-  recordings <- NULL
+  # Points whose windows end at the same time share a recording
+  start <- number("end time") - window
+  key <- ifelse(is.na(start), paste("point", seq_along(start)), start)
+  first <- !duplicated(key)
+  recording <- match(key, key[first])
+  recorded <- list(time = start[first], rate = rate, read = NULL)
+
+  traces <- NULL
   if (signals) {
-    traces <- c("rov", "ref", "spare1", "spare2", "spare3")
+    blocks <- c("rov", "ref", "spare1", "spare2", "spare3")
     roles <- c("MAP BI", "REF", "SPARE1", "SPARE2", "SPARE3")
-    columns <- lapply(traces, function(trace) {
-      do.call(cbind, lapply(parts, function(p) p$traces[[trace]]$values))
-    })
-    names <- lapply(traces, function(trace) {
-      unlist(lapply(parts, function(p) p$traces[[trace]]$names))
-    })
-    kept <- !vapply(columns, is.null, NA)
-    columns <- columns[kept]
-    names <- names[kept]
-    recordings <- list(
-      rate = rate,
-      channels = roles[kept],
-      read = function(i) {
-        structure(
-          vapply(columns, function(m) m[, i], double(nrow(columns[[1]]))),
-          source = vapply(names, `[[`, "", i)
-        )
-      }
-    )
+    has <- vapply(blocks, function(block) {
+      all(vapply(parts, function(p) !is.null(p$traces[[block]]), NA))
+    }, NA)
+    if (any(has)) {
+      values <- do.call(rbind, lapply(blocks[has], function(block) {
+        t(do.call(cbind, lapply(parts, function(p) p$traces[[block]]$values)))
+      }))
+      names <- unlist(lapply(blocks[has], function(block) {
+        unlist(lapply(parts, function(p) p$traces[[block]]$names))
+      }))
+      count <- nrow(table)
+      stored <- .mesh_store_traces(
+        recording = rep(recording, sum(has)), trace = names,
+        wave = rep(blocks[has], each = count), values = values
+      )
+      traces <- data.frame(
+        point = rep(seq_len(count), sum(has)),
+        role = rep(roles[has], each = count), channel = stored$channel
+      )
+      recorded$read <- stored$read
+    }
   }
   list(
     name = parts[[1]]$name,
     units = c(bipolar_voltage = "mV", lat = "ms"),
     points = data.frame(
       vendor_id = as.character(table[["pt number"]]),
-      x = number("roving x"), y = number("roving y"), z = number("roving z")
+      x = number("roving x"), y = number("roving y"), z = number("roving z"),
+      recording = recording
     ),
+    traces = traces,
     annotations = data.frame(reference_sample = reference, lat_sample = local),
     measurements = data.frame(
       bipolar_voltage = number("peak2peak"),
       lat = (local - reference) / rate * 1000
     ),
-    signals = recordings
+    recorded = recorded
   )
 }
 
@@ -356,7 +497,11 @@
     }
   }
 
-  recordings <- NULL
+  # The points of one freeze group were taken from the same moment
+  group <- data[["Freeze Grp #"]] %||% data[["(Point #)"]]
+  recording <- match(group, unique(group))
+  start <- rep(NA_real_, length(unique(group)))
+
   rate <- NA_real_
   heads <- lapply(waves, .mesh_ensite_x_header)
   rates <- vapply(heads, `[[`, 0, "rate")
@@ -366,39 +511,57 @@
     rate <- rates[usable][[1]]
     usable <- usable & rates == rate
   }
+  read_wave <- NULL
+  traces <- NULL
   if (signals && any(usable)) {
     say("Reading ", sum(usable), " waveform files")
-    loaded <- lapply(which(usable), function(k) {
-      wave <- .mesh_ensite_x_wave(waves[[k]], heads[[k]])
-      # reference traces are shared by a freeze group, the rest are per point
-      by <- if (grepl("ref", heads[[k]]$wave)) "Freeze Grp #" else "(Point #)"
-      samples <- as.character(seq_len(heads[[k]]$samples) - 1L)
-      list(
-        row = match(data[[by]], wave[[by]]),
-        trace = as.character(wave[["Trace"]]),
-        values = as.matrix(wave[samples])
-      )
-    })
     names <- vapply(heads[usable], `[[`, "", "wave")
     roles <- .mesh_ensite_roles(names)
+    loaded <- lapply(seq_along(names), function(k) {
+      head <- heads[usable][[k]]
+      wave <- .mesh_ensite_x_wave(waves[usable][[k]], head)
+      # reference traces are shared by a freeze group, the rest are per point
+      by <- if (grepl("ref", names[[k]])) "Freeze Grp #" else "(Point #)"
+      row <- match(data[[by]], wave[[by]])
+      point <- which(!is.na(row))
+      row <- row[point]
+      list(
+        point = point, role = rep(roles[[k]], length(point)),
+        wave = rep(names[[k]], length(point)),
+        trace = as.character(wave[["Trace"]])[row],
+        start = (wave[["startTime (abs)"]] %||% rep(NA_real_, nrow(wave)))[row],
+        values = as.matrix(wave[as.character(seq_len(head$samples) - 1L)])[
+          row, , drop = FALSE
+        ]
+      )
+    })
     length <- max(vapply(loaded, function(w) ncol(w$values), 0L))
-    recordings <- list(
-      rate = rate,
-      channels = roles,
-      read = function(i) {
-        source <- vapply(loaded, function(w) w$trace[w$row[[i]]], "")
-        samples <- vapply(loaded, function(w) {
-          got <- if (is.na(w$row[[i]])) double() else w$values[w$row[[i]], ]
-          c(got, rep(NA_real_, length - length(got)))
-        }, double(length))
-        structure(unname(samples), source = unname(source))
-      }
+    values <- do.call(rbind, lapply(loaded, function(w) {
+      short <- length - ncol(w$values)
+      unname(cbind(w$values, matrix(NA_real_, nrow(w$values), short)))
+    }))
+    column <- function(name) unlist(lapply(loaded, `[[`, name))
+    point <- column("point")
+    stored <- .mesh_store_traces(
+      recording[point], column("trace"), column("wave"), values,
+      count = length(start)
     )
+    traces <- data.frame(
+      point = point, role = column("role"), channel = stored$channel
+    )
+    read_wave <- stored$read
+    begins <- as.double(column("start"))
+    start <- begins[match(seq_along(start), ifelse(
+      is.na(begins), NA_integer_, recording[point]
+    ))]
   }
-
   shift <- round(rate * number("adjTime (ms)") / 1000)
   reference <- number("Ref Tick") - shift
   local <- number("Rov Tick 1") - shift
+  # Waves that were not read leave the time of the reference to count back from
+  one <- match(seq_along(start), recording)
+  counted <- number("refTime (abs)")[one] - reference[one] / rate
+  start[is.na(start)] <- counted[is.na(start)]
   measurements <- data.frame(
     bipolar_voltage = number("pp_Valong"),
     unipolar_voltage = number("pp_Vmax"),
@@ -420,8 +583,10 @@
     units = units,
     points = data.frame(
       vendor_id = as.character(data[["(Point #)"]]),
-      x = number("roving x"), y = number("roving y"), z = number("roving z")
+      x = number("roving x"), y = number("roving y"), z = number("roving z"),
+      recording = recording
     ),
+    traces = traces,
     annotations = data.frame(
       reference_sample = reference,
       lat_sample = local,
@@ -429,7 +594,7 @@
       woi_end = number("right curtain (ms)")
     ),
     measurements = measurements,
-    signals = recordings
+    recorded = list(time = start, rate = rate, read = read_wave)
   )
 }
 
@@ -447,4 +612,26 @@
   roles[bi] <- number(bi, "MAP BI")
   roles[ref] <- number(ref, "REF")
   roles
+}
+
+# Traces held in memory, one per row of `values`, as recordings to be written:
+# each distinct trace once, under a name that is unique within its recording
+.mesh_store_traces <- function(recording, trace, wave, values,
+                               count = max(recording)) {
+  named <- .mesh_name_traces(recording, trace, wave, values)
+  rows <- split(
+    which(named$first), factor(recording[named$first], seq_len(count))
+  )
+  list(
+    channel = named$channel,
+    read = function(k) {
+      row <- rows[[k]]
+      if (!length(row)) {
+        return(NULL)
+      }
+      samples <- t(values[row, , drop = FALSE])
+      dimnames(samples) <- list(NULL, named$channel[row])
+      samples
+    }
+  )
 }
