@@ -96,6 +96,23 @@ test_that("an EnSite X export becomes a valid bundle", {
                6 * sin(seq_len(40) / 4), tolerance = 2e-3)
 })
 
+test_that("the tables of one EnSite X map become one map", {
+  root <- write_fake_ensite_x3(withr::local_tempdir())
+  mesh <- mesh_import(root, file.path(withr::local_tempdir(), "case.cmesh"))
+  expect_equal(mesh@map_index$name, "LV")
+  shell <- mesh_shell(mesh)
+  # from the mapped copy of the shell; scar keeps its value, unsampled does not
+  expect_equal(shell$fields$bipolar_voltage, fake_shell()$bipolar)
+  expect_equal(shell$points$lat, c(-1, -2, -3))
+  expect_equal(shell$points$bipolar_voltage, c(0.5, 1, 1.5))
+  expect_equal(shell$points$cfe_mean, c(30, NA, 40))
+  # the ticks are 5 ms, or 10 samples, early
+  expect_equal(shell$points$reference_sample, rep(30, 3))
+  expect_equal(shell$points$lat_sample, c(28, 26, 24))
+  expect_equal(point_samples(mesh, NULL, "p2", "MAP BI"),
+               2 * sin(seq_len(40) / 4), tolerance = 2e-3)
+})
+
 test_that("an import never replaces something that is not a bundle", {
   root <- write_fake_carto(withr::local_tempdir())
   dest <- file.path(withr::local_tempdir(), "mine.cmesh")

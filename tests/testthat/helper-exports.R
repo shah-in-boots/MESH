@@ -232,6 +232,67 @@ write_fake_ensite_x <- function(root) {
   invisible(root)
 }
 
+# The layout software 3.1 writes: a plain and a mapped copy of the shell, one
+# table per value for the same map, and references exported without samples
+write_fake_ensite_x3 <- function(root) {
+  mapped <- file.path(root, "Contact_Mapping_Model.xml")
+  fake_ensite_geometry(mapped)
+  lines <- sub("\r$", "", readLines(mapped))
+  drop <- grep("Map_data|Map_status|Data values", lines)
+  plain <- lines[-seq(min(drop), max(drop))]
+  crlf(plain, file.path(root, "Model_Groups.xml"))
+  at <- grep("<Map_status number", lines)
+  lines <- sub("vertex: .* -->",
+               "vertex: 0=good, 1=scar (lowV_id), 2=unsampled (beyond InterpDist) -->",
+               lines)
+  lines[at + 1:6] <- ifelse(is.na(fake_shell()$bipolar), 2, c(1, 0, 0, 0, 0, 0))
+  crlf(lines, mapped)
+
+  where <- fake_shell()$vertices * 1.05
+  head <- function(extra) {
+    lines <- c("Export from Study : FAKE", "Map name:,LV", extra)
+    c(lines, sprintf("Data starts in row,%d", length(lines) + 2L))
+  }
+  # ticks: how many each point has, so rows differ in length
+  table <- function(type, metric, values, valid = c(1, 1, 1),
+                    ticks = c(1, 1, 1)) {
+    columns <- c(
+      "Rov trace", "Electrodes", "Channels", "Freeze Grp #", "(Point #)",
+      "roving x", "roving y", "roving z", metric, paste(metric, "valid"),
+      "refTime (abs)", "adjTime (ms)", "left curtain (ms)",
+      "right curtain (ms)", "force (g)", "Ref Tick", "# rov ticks",
+      "Rov Tick 1", "..."
+    )
+    body <- vapply(1:3, function(i) paste(c(
+      "A1-A2", "A1-A2", "1-2", 1, i, where[i, ], values[[i]], valid[[i]],
+      100, -5, -200, 0, "invalid", 20, ticks[[i]],
+      if (metric == "LAT") 20 - 2 * i else rep(5, ticks[[i]]), ""
+    ), collapse = ","), "")
+    crlf(c(head(c(paste0("Map type:,", type), "# mapping pts:,3")),
+           paste(columns, collapse = ","), body, "EOF"),
+         file.path(root, "Contact_Mapping", sprintf("Map_%s.csv", type)))
+  }
+  table("CFEmean_bi", "CFE mean", c(30, 500, 40), c(1, 0, 1), c(1, 0, 4))
+  table("LAT_bi", "LAT", c(-1, -2, -3))
+  table("PP_bi", "P-P", c(0.5, 1, 1.5))
+  wave <- function(file, name, samples) {
+    body <- vapply(1:3, function(i) paste(c(
+      "A1-A2", 1, i, 99, 100, round(i * sin(seq_len(samples) / 4), 4), ""
+    ), collapse = ","), "")
+    crlf(c(head(c(paste0("Wave name:,", name), "Sample rate:,2000.00",
+                  "# mapping pts:,3",
+                  sprintf("Waveform samples exported:,%d", samples))),
+           paste(c("Trace", "Freeze Grp #", "(Point #)", "startTime (abs)",
+                   "rovTime (wave samples)", seq_len(samples) - 1L),
+                 collapse = ","), body, "EOF"),
+         file.path(root, "Contact_Mapping", file))
+  }
+  wave("Wave_rov.csv", "rov", 40L)
+  wave("Wave_uni_distal.csv", "uni_corner", 40L)
+  wave("Wave_refs.csv", "refs", 0L)
+  invisible(root)
+}
+
 point_samples <- function(x, map, point, channel) {
   recordings <- mesh_recordings(x, map)
   header <- readLines(recordings$path)

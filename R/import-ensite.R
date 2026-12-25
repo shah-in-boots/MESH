@@ -10,10 +10,12 @@
   geometry <- grep("(^|/)[^/]*(Landmark|Model)[^/]*\\.xml$", files, value = TRUE)
   say("Reading the EnSite surface")
   shell <- NULL
-  # The landmark file carries the mapped surface; prefer it over the plain model
+  # An export can hold the same shell twice, once plain and once carrying the
+  # map; prefer the one with values on it, and Precision's landmark file
   for (file in geometry[order(!grepl("Landmark", geometry))]) {
-    shell <- .mesh_read_ensite_geometry(file.path(root, file))
-    if (!is.null(shell)) break
+    candidate <- .mesh_read_ensite_geometry(file.path(root, file))
+    if (is.null(shell) || length(candidate$fields)) shell <- candidate
+    if (length(shell$fields)) break
   }
   if (is.null(shell)) {
     return(list(system = "EnSite", deidentification = "unknown", maps = list()))
@@ -26,11 +28,14 @@
   } else {
     tables <- grep("(^|/)[^/]*Map_[^/]*\\.csv$", files, value = TRUE)
     waves <- grep("(^|/)[^/]*Wave_[^/]*\\.csv$", files, value = TRUE)
-    lapply(tables, function(table) {
+    # One map is exported as several tables, one per value (LAT, P-P, ...)
+    heads <- lapply(file.path(root, tables), .mesh_ensite_x_header)
+    owner <- paste(dirname(tables), vapply(heads, `[[`, "", "name"), sep = "\r")
+    lapply(unname(split(tables, factor(owner, unique(owner)))), function(own) {
       # waves belong to the map they were exported beside
-      beside <- waves[dirname(waves) == dirname(table)]
+      beside <- waves[dirname(waves) == dirname(own[[1]])]
       .mesh_ensite_x(
-        file.path(root, table), file.path(root, beside), signals, say
+        file.path(root, own), file.path(root, beside), signals, say
       )
     })
   }
@@ -122,7 +127,7 @@
     return(numeric())
   }
   entries <- strsplit(sub(".*vertex:", "", legend[[1]]), ",")[[1]]
-  entries <- entries[grepl("unmapped|unused|no data|not mapped|invalid",
+  entries <- entries[grepl("unmapped|unsampled|unused|no data|not mapped|invalid",
                            entries, ignore.case = TRUE)]
   suppressWarnings(as.double(trimws(sub("=.*", "", entries))))
 }
@@ -252,6 +257,7 @@
   }
   list(
     name = value("^\\s*Map name\\s*:"),
+    type = value("^\\s*Map type\\s*:"),
     wave = value("^\\s*Wave name\\s*:"),
     rate = as.double(value("^\\s*Sample rate\\s*:")),
     start = as.integer(value("Data starts in row")),
@@ -260,19 +266,88 @@
   )
 }
 
+.mesh_ensite_x_names <- function(line) {
+  trimws(strsplit(line, ",", fixed = TRUE)[[1]])
+}
+
+# Rows of a map table differ in length, because a point has as many `Rov Tick`
+# columns as it has ticks. fread cannot be relied on for that, so each row is
+# cut or padded to the named columns.
 .mesh_ensite_x_table <- function(file, header) {
+  lines <- readLines(file, n = header$start + header$rows, warn = FALSE,
+                     encoding = "bytes")
+  names <- .mesh_ensite_x_names(lines[[header$start]])
+  rows <- strsplit(lines[-seq_len(header$start)], ",", fixed = TRUE)
+  rows <- vapply(rows, `[`, character(length(names)), seq_along(names))
+  data <- as.data.frame(t(rows))
+  names(data) <- names
+  utils::type.convert(data, as.is = TRUE, na.strings = c("NA", ""))
+}
+
+# Rows of a wave file are all equally long, and may be longer than the names
+.mesh_ensite_x_wave <- function(file, header) {
+  names <- readLines(file, n = header$start, warn = FALSE, encoding = "bytes")
+  names <- .mesh_ensite_x_names(names[[header$start]])
   data <- data.table::fread(
-    file, skip = header$start - 1L, nrows = header$rows, header = TRUE,
-    showProgress = FALSE, data.table = FALSE, check.names = FALSE
+    file, skip = header$start, nrows = header$rows, header = FALSE, sep = ",",
+    showProgress = FALSE, data.table = FALSE
   )
-  names(data) <- trimws(names(data))
+  shared <- min(length(names), ncol(data))
+  data <- data[seq_len(shared)]
+  names(data) <- names[seq_len(shared)]
   data
 }
 
-.mesh_ensite_x <- function(table, waves, signals, say) {
-  header <- .mesh_ensite_x_header(table)
-  say("Reading ", basename(table))
-  data <- .mesh_ensite_x_table(table, header)
+# Newer software writes one table per value: the value's column, then a column
+# of the same name ending in "valid". What each is called in the bundle:
+.mesh_ensite_x_values <- data.frame(
+  vendor = c("P-P", "LAT", "Peak Neg", "PeakFrequency", "CFE mean",
+             "CFE StdDev", "Fractionation (CFE count)", "Score"),
+  name = c("bipolar_voltage", "lat", "peak_negative", "peak_frequency",
+           "cfe_mean", "cfe_stddev", "fractionation", "score"),
+  units = c("mV", "ms", "mV", "Hz", "ms", "ms", "count", "")
+)
+
+.mesh_ensite_x_metric <- function(data, type) {
+  flag <- grep(".+ valid$", names(data), value = TRUE)
+  vendor <- sub(" valid$", "", flag)
+  flag <- flag[vendor %in% names(data)]
+  if (!length(flag)) {
+    return(NULL)
+  }
+  vendor <- sub(" valid$", "", flag[[1]])
+  values <- suppressWarnings(as.double(data[[vendor]]))
+  # a value that is not valid carries a placeholder
+  values[!data[[flag[[1]]]] %in% 1] <- NA
+  known <- match(vendor, .mesh_ensite_x_values$vendor)
+  name <- if (is.na(known)) {
+    gsub("^_+|_+$", "", gsub("[^a-z0-9]+", "_", tolower(vendor)))
+  } else {
+    .mesh_ensite_x_values$name[[known]]
+  }
+  units <- if (is.na(known)) "" else .mesh_ensite_x_values$units[[known]]
+  # the same value can be exported for the unipoles too
+  if (grepl("_uni", type %||% "")) {
+    name <- if (vendor == "P-P") "unipolar_voltage" else paste0(name, "_unipolar")
+  }
+  list(name = name, units = units, point = data[["(Point #)"]], values = values)
+}
+
+.mesh_ensite_x <- function(tables, waves, signals, say) {
+  read <- lapply(tables, function(table) {
+    header <- .mesh_ensite_x_header(table)
+    say("Reading ", basename(table))
+    data <- .mesh_ensite_x_table(table, header)
+    list(header = header, data = data,
+         metric = .mesh_ensite_x_metric(data, header$type))
+  })
+  # The points are the same in every table, but `Rov Tick` marks what that
+  # table's value was measured on, so activation comes from the LAT table
+  value <- vapply(read, function(r) r$metric$name %||% "", "")
+  main <- read[[order(match(value, c("lat", "bipolar_voltage")))[[1]]]]
+  header <- main$header
+  data <- main$data
+  metrics <- Filter(Negate(is.null), lapply(read, `[[`, "metric"))
   number <- function(name) {
     if (name %in% names(data)) {
       suppressWarnings(as.double(data[[name]]))
@@ -294,7 +369,7 @@
   if (signals && any(usable)) {
     say("Reading ", sum(usable), " waveform files")
     loaded <- lapply(which(usable), function(k) {
-      wave <- .mesh_ensite_x_table(waves[[k]], heads[[k]])
+      wave <- .mesh_ensite_x_wave(waves[[k]], heads[[k]])
       # reference traces are shared by a freeze group, the rest are per point
       by <- if (grepl("ref", heads[[k]]$wave)) "Freeze Grp #" else "(Point #)"
       samples <- as.character(seq_len(heads[[k]]$samples) - 1L)
@@ -324,11 +399,25 @@
   shift <- round(rate * number("adjTime (ms)") / 1000)
   reference <- number("Ref Tick") - shift
   local <- number("Rov Tick 1") - shift
+  measurements <- data.frame(
+    bipolar_voltage = number("pp_Valong"),
+    unipolar_voltage = number("pp_Vmax"),
+    lat = (local - reference) / rate * 1000,
+    force = number("force (g)")
+  )
+  units <- c(
+    bipolar_voltage = "mV", unipolar_voltage = "mV", lat = "ms", force = "g"
+  )
+  for (metric in metrics) {
+    measurements[[metric$name]] <-
+      metric$values[match(data[["(Point #)"]], metric$point)]
+    units[[metric$name]] <- metric$units
+  }
+  # not every software version exports every value
+  measurements <- Filter(function(v) !all(is.na(v)), measurements)
   list(
     name = if (is.na(header$name)) "map" else header$name,
-    units = c(
-      bipolar_voltage = "mV", unipolar_voltage = "mV", lat = "ms", force = "g"
-    ),
+    units = units,
     points = data.frame(
       vendor_id = as.character(data[["(Point #)"]]),
       x = number("roving x"), y = number("roving y"), z = number("roving z")
@@ -339,12 +428,7 @@
       woi_start = number("left curtain (ms)"),
       woi_end = number("right curtain (ms)")
     ),
-    measurements = data.frame(
-      bipolar_voltage = number("pp_Valong"),
-      unipolar_voltage = number("pp_Vmax"),
-      lat = (local - reference) / rate * 1000,
-      force = number("force (g)")
-    ),
+    measurements = measurements,
     signals = recordings
   )
 }
