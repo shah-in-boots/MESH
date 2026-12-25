@@ -1,0 +1,246 @@
+# Small made-up vendor exports. The geometry is an octahedron and the signals
+# are sine waves, so every value a test expects can be worked out by hand.
+
+fake_shell <- function() {
+  list(
+    vertices = 20 * rbind(
+      c(1, 0, 0), c(-1, 0, 0), c(0, 1, 0), c(0, -1, 0), c(0, 0, 1), c(0, 0, -1)
+    ),
+    faces = rbind(
+      c(1, 3, 5), c(3, 2, 5), c(2, 4, 5), c(4, 1, 5),
+      c(3, 1, 6), c(2, 3, 6), c(4, 2, 6), c(1, 4, 6)
+    ),
+    bipolar = c(0.2, 0.6, 1.4, 2.5, 4, NA),
+    lat = c(-40, -20, 0, 20, 40, NA)
+  )
+}
+
+fake_counts <- function(channels, point, n = 2500L) {
+  vapply(seq_len(channels), function(k) {
+    as.integer(round(100 * k * sin(2 * pi * seq_len(n) * (point + 1) / n)))
+  }, integer(n))
+}
+
+crlf <- function(lines, file) {
+  dir.create(dirname(file), recursive = TRUE, showWarnings = FALSE)
+  connection <- file(file, "wb")
+  on.exit(close(connection))
+  writeLines(lines, connection, sep = "\r\n")
+}
+
+fake_carto_channels <- c(
+  "M1", "M2", "M1-M2", "20A_1", "20A_2", "20A_1-2", "CS1", "CS2", "CS1-CS2",
+  "I", "II", "III", "aVR", "aVL", "aVF", paste0("V", 1:6)
+)
+
+write_fake_carto <- function(root, version = "4.0", points = 3L) {
+  shell <- fake_shell()
+  # one deleted vertex and one hidden triangle, both of which must go
+  vertices <- rbind(shell$vertices, c(99, 99, 99))
+  group <- c(rep(0, 6), -1000000)
+  faces <- rbind(shell$faces - 1, c(6, 0, 1))
+  face_group <- c(rep(0, 8), -1000000)
+  value <- function(x) ifelse(is.na(x), -10000, x)
+  blank <- rep(-10000, 7)
+
+  crlf(c(
+    "#TriangulatedMeshVersion2.0", "[GeneralAttributes]",
+    "MeshID = 1", "NumVertex = 7", "NumTriangle = 9", "",
+    "[VerticesSection]",
+    ";        X  Y  Z  NormalX  NormalY  NormalZ  GroupID", "",
+    sprintf("%d = %.3f %.3f %.3f 0 0 1 %d", 0:6,
+            vertices[, 1], vertices[, 2], vertices[, 3], as.integer(group)), "",
+    "[TrianglesSection]",
+    ";        Vertex0  Vertex1  Vertex2  NormalX  NormalY  NormalZ  GroupID", "",
+    sprintf("%d = %d %d %d 0 0 1 %d", 0:8, as.integer(faces[, 1]),
+            as.integer(faces[, 2]), as.integer(faces[, 3]),
+            as.integer(face_group)), "",
+    "[VerticesColorsSection]",
+    paste(";        Unipolar Bipolar LAT Impedance A1 A2 A2-A1 SCI ICL ACL",
+          "Force Paso"), "",
+    sprintf("%d = %.3f %.3f %.3f %s", 0:6, value(c(2 * shell$bipolar, NA)),
+            value(c(shell$bipolar, NA)), value(c(shell$lat, NA)),
+            paste(rep("-10000", 9), collapse = " ")), "",
+    "[VerticesAttributesSection]",
+    ";  Scar  EML  ExtEML  SCAR",
+    sprintf("%d = 0 0 0 0", 0:6), ""
+  ), file.path(root, "1-LV.mesh"))
+
+  ids <- 10L + seq_len(points)
+  at <- shell$vertices[seq_len(points), , drop = FALSE] * 1.05
+  crlf(c(
+    '<Study name="FAKE STUDY NAME">',
+    '<Units Distance="mm" Angle="degrees" />',
+    '<Maps Count="1"><TagsTable Count="0"></TagsTable>',
+    '<Map Index="0" Name="1-LV" FileNames="1-LV.mesh">',
+    sprintf('<CartoPoints Count="%d">', points),
+    sprintf('<Point Id="%d" Position3D="%.4f %.4f %.4f"></Point>',
+            ids, at[, 1], at[, 2], at[, 3]),
+    "</CartoPoints></Map></Maps></Study>"
+  ), file.path(root, "Study 1.xml"))
+  crlf(c(
+    '<Mapping_Points Map_Name="1-LV">',
+    sprintf('<Point ID="%d" File_Name="1-LV_P%d_Point_Export.xml" />', ids, ids),
+    "</Mapping_Points>"
+  ), file.path(root, "1-LV_Points_Export.xml"))
+
+  for (i in seq_len(points)) {
+    named <- if (version == "4.1") {
+      paste('BipolarMappingChannel="20A_1-2" UnipolarMappingChannel="20A_1"',
+            'ReferenceChannel="CS1-CS2"')
+    } else {
+      ""
+    }
+    # the last point's LAT lies outside its window of interest
+    lat <- if (i == points) 2400L else 2000L + 10L * i
+    crlf(c(
+      sprintf('<Point ID="%d">', ids[[i]]),
+      sprintf('<Annotations StartTime="0" Reference_Annotation="2000" Map_Annotation="%d" />', lat),
+      '<WOI From="-100" To="120" />',
+      sprintf('<Voltages Unipolar="%.2f" Bipolar="%.2f" />', 5 + i, i / 2),
+      '<Impedances Number="0" />',
+      sprintf('<ECG FileName="1-LV_P%d_ECG_Export.txt" %s />', ids[[i]], named),
+      "</Point>"
+    ), file.path(root, sprintf("1-LV_P%d_Point_Export.xml", ids[[i]])))
+    counts <- fake_counts(length(fake_carto_channels), i)
+    crlf(c(
+      paste0("ECG_Export_", version),
+      "Raw ECG to MV (gain) = 0.003000",
+      if (version == "4.0") paste(
+        "Unipolar Mapping Channel=20A_1 Bipolar Mapping Channel=20A_1-2",
+        "Reference Channel=CS1-CS2"
+      ),
+      paste0(sprintf("%s(%d)", fake_carto_channels,
+                     seq_along(fake_carto_channels)), collapse = "    "),
+      apply(counts, 1, function(row) paste(sprintf("%8d", row), collapse = ""))
+    ), file.path(root, sprintf("1-LV_P%d_ECG_Export.txt", ids[[i]])))
+  }
+  crlf(c(
+    "Session ChannelID SiteIndex X Y Z DurationTime AverageForce MaxPower FTI",
+    "1 1 1 1.5 2.5 3.5 30.0 12.0 35 360"
+  ), file.path(root, "VisiTagExport", "Sites.txt"))
+  invisible(root)
+}
+
+fake_ensite_geometry <- function(file) {
+  shell <- fake_shell()
+  rows <- function(m) apply(m, 1, paste, collapse = " ")
+  status <- as.integer(!is.na(shell$bipolar))
+  crlf(c(
+    '<?xml version="1.0" encoding="UTF-8"?>', "<DIF>",
+    "<DIFHeader><Version>SJM_DIF_5.0</Version></DIFHeader>",
+    '<DIFBody><Volumes number="1"><Volume name="LV" color="0">',
+    "<!-- Exported from study FAKE -->",
+    '<Vertices number="6">', rows(shell$vertices), "</Vertices>",
+    '<Normals number="6">', rows(shell$vertices / 20), "</Normals>",
+    '<Polygons number="8">', rows(shell$faces), "</Polygons>",
+    "<!-- Data values at each vertex of DxL map P-P Voltage -->",
+    '<Map_data number="6">',
+    ifelse(is.na(shell$bipolar), 0, shell$bipolar), "</Map_data>",
+    "<!-- Map_status for each vertex: 0 = unmapped, 1 = good -->",
+    '<Map_status number="6">', status, "</Map_status>",
+    "</Volume></Volumes><Labels></Labels>",
+    "<ObjectMap><Rotation>0 0 0</Rotation></ObjectMap></DIFBody></DIF>"
+  ), file)
+}
+
+write_fake_precision <- function(root) {
+  fake_ensite_geometry(file.path(root, "DxLandmarkGeo.xml"))
+  rate <- 100
+  n <- 50L
+  at <- fake_shell()$vertices * 1.05
+  row <- function(name, values) paste0(name, ",", paste(values, collapse = ","))
+  # two points in each of two files
+  for (k in 1:2) {
+    i <- 2L * k - 1:0
+    trace <- function(name, scale) {
+      values <- vapply(i, function(p) scale * p * sin(seq_len(n) / 5), double(n))
+      c(row(paste(name, "trace:"), paste(name, i)),
+        paste0(",", apply(round(values, 4), 1, paste, collapse = ",")))
+    }
+    lines <- c(
+      "St. Jude Medical. File Revision : 5.0", "Export Data Element : DxL",
+      "Total number of data points (columns):,2",
+      sprintf("This is file %d of 2 for map,LV VT", k), "Begin data",
+      row("pt number:", i), row("roving x:", at[i, 1]),
+      row("roving y:", at[i, 2]), row("roving z:", at[i, 3]),
+      row("surfPt x:", at[i, 1]), row("surfPt y:", at[i, 2]),
+      row("surfPt z:", at[i, 3]),
+      row("ref LAT:", c(100.2, 100.2)), row("rov LAT:", 100.2 + i / 100),
+      row("peak2peak:", i / 2), row("peak neg:", -i / 4),
+      row("end time:", c(100.4, 100.4)), row("utilized:", c(1, 1)),
+      row("displayed:", c(1, 1)), row("CFE mean:", c(0, 0)),
+      row("CFE stddev:", c(0, 0)), row("rov detect:", c("dVdt", "dVdt")),
+      row("rov param:", c(0, 0)), row("ref detect:", c("dVdt", "dVdt")),
+      row("ref param:", c(0, 0)),
+      "Seg data len:,0.5", "Exported seconds:,0.5", "Sample rate:,100",
+      "CFE P-P sensitivity (mv),0.1", "CFE Width (ms),10",
+      "CFE Refractory (ms),30",
+      trace("rov", 1), trace("ref", 2), trace("spare1", 3),
+      trace("spare2", 4), trace("spare3", 5),
+      "FFT spectrum is available for FFT maps only",
+      row("CFE detection rov trace:", paste("rov", i)),
+      row("CFE detection count", c(1, 1)),
+      "CFE detection sample index", ",1,1", ",2,2", "EOF"
+    )
+    # this vendor's files end lines with a bare newline
+    writeLines(lines, file.path(root, sprintf("DxL_%d.csv", k)), sep = "\n")
+  }
+  invisible(root)
+}
+
+write_fake_ensite_x <- function(root) {
+  fake_ensite_geometry(file.path(root, "ModelGroups.xml"))
+  at <- fake_shell()$vertices * 1.05
+  n <- 40L
+  head <- function(extra) {
+    lines <- c("File Version : 10.0", "Export from Study : FAKE",
+               "Map name:,LV", extra)
+    c(lines, sprintf("Data starts in row,%d", length(lines) + 2L))
+  }
+  columns <- c(
+    "(Point #)", "Freeze Grp #", "Electrodes", "utilized", "displayed",
+    "roving x", "roving y", "roving z", "surface x", "surface y", "surface z",
+    "adjTime (ms)", "Ref Tick", "# rov ticks", "Rov Tick 1",
+    "left curtain (ms)", "right curtain (ms)", "pp_Vmax", "pp_Valong",
+    "force (g)", "Uni_AlongX", "Uni_AlongY", "Uni_AlongZ"
+  )
+  body <- vapply(1:3, function(i) paste(c(
+    i, if (i < 3) 1 else 2, "A1-A2", 1, 1, at[i, ], at[i, ], 0, 20, 1,
+    20 + 2 * i, -50, 50, i + 1, i / 2, if (i == 1) "invalid" else 10 + i,
+    at[i, ]
+  ), collapse = ","), "")
+  crlf(c(head(c("Map type:,Voltage", "# mapping pts:,3,")),
+         paste(columns, collapse = ","), body),
+       file.path(root, "Contact_Mapping", "Map_LV.csv"))
+  wave <- function(name, rows, scale) {
+    samples <- vapply(seq_len(rows), function(i) paste(c(
+      # written out of order, as a reader must match on the ids
+      rev(seq_len(rows))[[i]], rev(seq_len(rows))[[i]], paste0(name, " trace"),
+      round(scale * rev(seq_len(rows))[[i]] * sin(seq_len(n) / 4), 4)
+    ), collapse = ","), "")
+    crlf(c(head(c(paste0("Wave name:,", name), "Sample rate:,2000,",
+                  sprintf("# mapping pts:,%d,", rows),
+                  sprintf("Waveform samples exported:,%d", n))),
+           paste(c("(Point #)", "Freeze Grp #", "Trace", seq_len(n) - 1L),
+                 collapse = ","), samples),
+         file.path(root, "Contact_Mapping", sprintf("Wave_%s.csv", name)))
+  }
+  wave("rov", 3L, 1)
+  wave("uni_along", 3L, 2)
+  wave("ref", 2L, 3)
+  invisible(root)
+}
+
+point_samples <- function(x, map, point, channel) {
+  recordings <- mesh_recordings(x, map)
+  header <- readLines(recordings$path)
+  channels <- sub("^points.dat 16 \\S+ 16 0 0 0 0 ", "", header[-1])
+  data <- readBin(
+    file.path(dirname(recordings$path), "points.dat"), "integer",
+    n = 1e7, size = 2L, endian = "little"
+  )
+  data <- matrix(data, ncol = length(channels), byrow = TRUE) / (1000 / 3)
+  at <- recordings$points[recordings$points$point_id == point, ]
+  data[at$start_sample + seq_len(at$n_samples), match(channel, channels)]
+}
