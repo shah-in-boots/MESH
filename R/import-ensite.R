@@ -425,14 +425,19 @@
   utils::type.convert(data, as.is = TRUE, na.strings = c("NA", ""))
 }
 
-# Rows of a wave file are all equally long, and may be longer than the names
+# Rows of a wave file may be longer than the names, and a trace that was cut
+# short has fewer samples. Without `fill`, fread stops at the first such row.
 .mesh_ensite_x_wave <- function(file, header) {
   names <- readLines(file, n = header$start, warn = FALSE, encoding = "bytes")
   names <- .mesh_ensite_x_names(names[[header$start]])
   data <- data.table::fread(
     file, skip = header$start, nrows = header$rows, header = FALSE, sep = ",",
-    showProgress = FALSE, data.table = FALSE
+    fill = TRUE, showProgress = FALSE, data.table = FALSE
   )
+  if (!is.na(header$rows) && nrow(data) < header$rows) {
+    warning(basename(file), " should hold ", header$rows, " traces, but only ",
+            nrow(data), " could be read.", call. = FALSE)
+  }
   shared <- min(length(names), ncol(data))
   data <- data[seq_len(shared)]
   names(data) <- names[seq_len(shared)]

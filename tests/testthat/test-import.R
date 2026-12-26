@@ -156,8 +156,12 @@ test_that("the tables of one EnSite X map become one map", {
   bare <- mesh_import(root, file.path(withr::local_tempdir(), "bare.cmesh"),
                       signals = FALSE)
   expect_equal(mesh_collect(bare, "clocks")$source_origin, 1700000099.985)
-  expect_equal(point_samples(mesh, NULL, "p2", "MAP BI"),
-               2 * sin(seq_len(40) / 4), tolerance = 2e-3)
+  # a trace that was cut short keeps its samples and does not lose the next
+  expect_equal(point_samples(mesh, NULL, "p2", "MAP BI")[1:35],
+               2 * sin(seq_len(35) / 4), tolerance = 2e-3)
+  expect_equal(point_samples(mesh, NULL, "p2", "MAP BI")[36:40], rep(0, 5))
+  expect_equal(point_samples(mesh, NULL, "p3", "MAP UNI1"),
+               2.1 * sin(seq_len(40) / 4), tolerance = 2e-3)
 })
 
 test_that("an import never replaces something that is not a bundle", {

@@ -287,6 +287,8 @@ write_fake_ensite_x3 <- function(root, study_seconds = 0) {
     body <- vapply(1:3, function(i) paste(c(
       "A1-A2", 1, i, sprintf("%.3f", 1700000099.985 + study_seconds), 100, round(scale * i * sin(seq_len(samples) / 4), 4), ""
     ), collapse = ","), "")
+    # the second trace was cut short, which must not end the reading
+    if (samples) body[[2]] <- sub("(,[^,]*){6}$", "", body[[2]])
     crlf(c(head(c(paste0("Wave name:,", name), "Sample rate:,2000.00",
                   "# mapping pts:,3",
                   sprintf("Waveform samples exported:,%d", samples))),
