@@ -44,10 +44,14 @@ This draft is based on the shared model implied by:
 The canonical bundle should represent these concepts independently of source
 vendor:
 
-- Case or study: one clinical/procedural export, possibly containing multiple
-  maps.
-- Map or mapping procedure: one chamber/rhythm/acquisition context with its own
-  anatomy, points, signals, fields, and ablation data.
+- Case or study: one patient's procedure. It holds several maps, mostly of one
+  chamber and in different rhythms, and can be put together from several
+  exports: CARTO exports a whole study, EnSite one map or one set of lesions at
+  a time.
+- Map: one chamber and rhythm, with its own anatomy, points, and fields.
+- Recording: one moment, with the signals of all its channels, stored once.
+  Several points, also of different maps, can be taken from one recording.
+- Clock: the time each system keeps, and how it relates to study time.
 - Coordinate frames: native vendor coordinates plus optional registered or
   normalized coordinate systems.
 - Geometry: anatomical shell vertices, faces, normals, labels, boundaries, and
@@ -103,6 +107,16 @@ case.mesh/
   manifest.json
   maps.parquet
   coordinate_frames.parquet
+  clocks.parquet
+  signals/
+    recordings.parquet
+    channels.parquet
+    r1.hea, r1.dat, ...
+  ablation/
+    lesions.parquet
+    lesion_timeseries.parquet
+    rf_indices.parquet
+    grid.parquet
   provenance/
     imports.parquet
     checksums.parquet
@@ -132,11 +146,6 @@ case.mesh/
         surface_fields.parquet
         point_fields.parquet
         interpolation_provenance.parquet
-      ablation/
-        lesions.parquet
-        lesion_timeseries.parquet
-        rf_indices.parquet
-        grid.parquet
       exports/
         vtk/
         opencarp/
@@ -154,6 +163,29 @@ Required at the first usable bundle version:
 - `maps/{map_id}/geometry/faces.parquet`
 - `maps/{map_id}/points/mapping_points.parquet`
 
+## Study, Recordings, And Time
+
+This part was settled after going through real exports.
+
+- A mapping system records one moment and takes several points from it: the
+  electrode pairs of one catheter, or the same beat used in two maps. CARTO then
+  exports the same signals once per point. MESH keeps one WFDB record per
+  moment, under the vendor's channel names, and each point names its recording.
+  `traces.parquet` says which channel was the point's bipole, its unipoles, and
+  its reference.
+- Systems do not share a clock. Every time in a bundle is `clock_time`, seconds
+  since the origin of the clock it was read from, and `clocks.parquet` turns it
+  into study time: `study_time = study_origin + rate * clock_time`. Correcting a
+  clock changes one row and no data. The row also says how the relation was
+  found and how large its error is.
+- Study time starts at zero with the first recording imported. What the vendor's
+  clock read at that moment is kept in `source_origin` alone, which may be a
+  calendar date. It is needed only to add a further export, and can be blanked.
+- Ablation belongs to the study, since a lesion is seen by every map made after
+  it. Each lesion names its coordinate frame and its clock.
+- Chamber and rhythm belong to the map. No export states them, so
+  `maps.parquet` also says whether they came from the map's name or the user.
+
 Everything else can be optional but should have a reserved location now so
 future importers do not invent incompatible paths.
 
@@ -169,22 +201,37 @@ Use stable identifiers rather than row order whenever possible.
   `coordinate_frame_id`, and optional vendor/native index.
 - `faces.parquet`: `face_id`, `map_id`, vertex references, face/cell labels,
   and optional region ID.
-- `mapping_points.parquet`: `point_id`, `vendor_point_id`, names/tags,
+- `mapping_points.parquet`: `point_id`, `vendor_point_id`, `recording_id`, names/tags,
   recording coordinates, projected surface coordinates, nearest vertex, point
   status, validity, catheter/electrode metadata, and coordinate frame.
 - `point_annotations.parquet`: point-level WOI, reference annotation, LAT, sample
   indices, and annotation provenance.
 - `point_measurements.parquet`: long-form scalar point data with
   `measurement_name`, value, units, source, and derivation status.
-- `traces.parquet`: one row per signal trace or trace chunk with point ID,
-  signal kind, channel/electrode names, sample rate, sample count, units, gain,
-  chunk path, row-group/chunk offsets, and time reference.
+- `clocks.parquet`: clock ID, system, `source_origin`, `study_origin`, `rate`,
+  method, residual in seconds, and number of matched moments.
+- `recordings.parquet`: recording ID, clock ID, `clock_time` of the first
+  sample, sample rate, sample count, and path of the WFDB header.
+- `channels.parquet`: recording ID, channel name, and signal kind.
+- `traces.parquet`: one row per point and role (`MAP BI`, `MAP UNI1`,
+  `MAP UNI2`, `REF`), with the channel of the point's recording that played it.
+  Bundles without recordings can keep samples in `signals/samples/` instead.
 - `surface_fields.parquet`: long-form or partitioned scalar/categorical maps on
   `vertex_id` or `face_id`, including values, units, location, and derivation.
 - `lesions.parquet`: lesion/tag IDs, coordinates, timing, summary RF metrics,
   and source module.
 - `lesion_timeseries.parquet`: time-indexed power, impedance, temperature,
   force, angle, and RF-index values.
+
+## Exports
+
+Exporters read the bundle only, never a vendor file.
+
+- openCARP (`mesh_export_opencarp()`): surface, fields, points, electrograms,
+  and lesion positions. Coordinates become micrometres. It has no place for
+  clocks, chamber, or rhythm.
+- VTK and OpenEP: not written yet. OpenEP describes one map per dataset, so a
+  study becomes one file per map.
 
 ## Design Rules
 

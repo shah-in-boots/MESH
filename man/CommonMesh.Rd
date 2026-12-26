@@ -32,6 +32,9 @@ identifiers and references between tables.
   manifest.json
   maps.parquet
   coordinate_frames.parquet
+  clocks.parquet                 (optional)
+  signals/recordings.parquet     (optional)
+  ablation/lesions.parquet       (optional)
   maps/
     \{map_id\}/
       map.json
@@ -39,6 +42,10 @@ identifiers and references between tables.
       geometry/faces.parquet
       points/mapping_points.parquet
 }\if{html}{\out{</div>}}
+
+A bundle is one patient's study. What belongs to the procedure as a whole
+(recordings, clocks, ablation) is at the top, and what belongs to one map is
+in that map's folder.
 
 Optional reserved tables are validated when present. Signal sample Parquet
 files require \code{trace_id}, \code{sample_index}, and \code{value} columns.
