@@ -211,7 +211,7 @@ mesh_detect_format <- function(path) {
 #     annotations data frame, one row per point (or NULL)
 #     measurements data frame, one column per value, one row per point (or NULL)
 
-.mesh_format_version <- "0.2.0"
+.mesh_format_version <- "0.3.0"
 
 # What a new study starts from. mesh_add() starts from what is already there.
 .mesh_first_import <- list(
@@ -379,19 +379,23 @@ mesh_detect_format <- function(path) {
   nearest <- .mesh_nearest_vertex(
     as.matrix(points[c("x", "y", "z")]), map$vertices
   )
-  put(
-    data.frame(
-      point_id = point,
-      map_id = rep(map_id, count),
-      coordinate_frame_id = rep(frame, count),
-      vendor_point_id = as.character(points$vendor_id),
-      recording_id = as.character(recording_ids[recorded]),
-      x = as.double(points$x), y = as.double(points$y), z = as.double(points$z),
-      nearest_vertex_id = vertex[nearest$vertex],
-      surface_distance = nearest$distance
-    ),
-    "points", "mapping_points.parquet"
+  mapping <- data.frame(
+    point_id = point,
+    map_id = rep(map_id, count),
+    coordinate_frame_id = rep(frame, count),
+    vendor_point_id = as.character(points$vendor_id),
+    recording_id = as.character(recording_ids[recorded]),
+    x = as.double(points$x), y = as.double(points$y), z = as.double(points$z),
+    nearest_vertex_id = vertex[nearest$vertex],
+    surface_distance = nearest$distance
   )
+  if (!is.null(map$projection)) {
+    mapping <- cbind(mapping, map$projection)
+  }
+  put(mapping, "points", "mapping_points.parquet")
+  if (NROW(map$filters)) {
+    put(map$filters, "points", "point_filters.parquet")
+  }
   if (!is.null(map$annotations)) {
     put(cbind(point_id = point, map$annotations),
         "points", "point_annotations.parquet")
@@ -579,6 +583,31 @@ mesh_detect_format <- function(path) {
     c(nearest, sqrt(squared[[nearest]]))
   }, numeric(2))
   list(vertex = as.integer(found[1, ]), distance = as.double(found[2, ]))
+}
+
+# Where the vendor put each point on the shell, and whether it used the point.
+# `position`, `surface` and `normal` are matrices with one row per point. The
+# distance is negative inside the shell and positive outside it, and its sign
+# is known only where there is an outward normal.
+.mesh_projection <- function(position, surface, normal, displayed, used,
+                             starred) {
+  away <- position - surface
+  side <- sign(rowSums(away * normal))
+  distance <- sqrt(rowSums(away^2))
+  flag <- function(x) ifelse(is.na(x), NA, x != 0)
+  projection <- data.frame(
+    surface_x = surface[, 1], surface_y = surface[, 2],
+    surface_z = surface[, 3],
+    normal_x = normal[, 1], normal_y = normal[, 2], normal_z = normal[, 3],
+    projection_distance = distance,
+    signed_distance = ifelse(side == 0, 1, side) * distance,
+    vendor_displayed = flag(displayed),
+    vendor_used = flag(used),
+    vendor_starred = flag(starred)
+  )
+  # a software version that exports none of this leaves no empty columns
+  known <- !vapply(projection, function(column) all(is.na(column)), NA)
+  if (any(known)) projection[known]
 }
 
 # Drop vertices no face uses and renumber the faces to match

@@ -164,6 +164,55 @@ test_that("the tables of one EnSite X map become one map", {
                2.1 * sin(seq_len(40) / 4), tolerance = 2e-3)
 })
 
+test_that("EnSite's choice of points and its rules are kept", {
+  mesh <- mesh_import(
+    write_fake_ensite_x3(withr::local_tempdir()),
+    file.path(withr::local_tempdir(), "case.cmesh"), signals = FALSE
+  )
+  expect_length(common_mesh_problems(mesh@path), 0)
+  shell <- mesh_shell(mesh)
+  points <- shell$points
+  expect_equal(nrow(points), 3)
+  expect_equal(points$vendor_displayed, rep(TRUE, 3))
+  expect_equal(points$vendor_used, c(TRUE, FALSE, FALSE))
+  expect_equal(points$vendor_starred, rep(FALSE, 3))
+  # outside the shell is positive, inside is negative
+  expect_equal(points$signed_distance, c(1, 9, -2), tolerance = 1e-6)
+  expect_equal(points$projection_distance, c(1, 9, 2), tolerance = 1e-6)
+
+  filters <- shell$filters
+  expect_equal(
+    filters$filter_id,
+    c("interior_projection_distance", "exterior_projection_distance",
+      "interpolation_distance", "score", "cl_tolerance", "distance",
+      "enhanced_noise_rejection")
+  )
+  expect_equal(filters$value, c(6, 7, 8, 90, 150, 1, NA))
+  expect_equal(filters$units, c("mm", "mm", "mm", "", "ms", "mm", ""))
+  expect_equal(filters$active, c(TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, TRUE))
+  expect_equal(filters$stage, rep(c("map", "collection"), c(3, 4)))
+})
+
+test_that("an export without a choice of points gets no such columns", {
+  mesh <- mesh_import(
+    write_fake_carto(withr::local_tempdir()),
+    file.path(withr::local_tempdir(), "case.cmesh"), signals = FALSE
+  )
+  shell <- mesh_shell(mesh)
+  expect_false("vendor_used" %in% names(shell$points))
+  expect_null(shell$filters)
+
+  # EnSite Precision gives the flags, but no normal to tell the side by
+  mesh <- mesh_import(
+    write_fake_precision(withr::local_tempdir()),
+    file.path(withr::local_tempdir(), "case.cmesh"), signals = FALSE
+  )
+  points <- mesh_shell(mesh)$points
+  expect_true(all(points$vendor_used))
+  expect_equal(points$projection_distance, rep(0, 4))
+  expect_false("signed_distance" %in% names(points))
+})
+
 test_that("an import never replaces something that is not a bundle", {
   root <- write_fake_carto(withr::local_tempdir())
   dest <- file.path(withr::local_tempdir(), "mine.cmesh")

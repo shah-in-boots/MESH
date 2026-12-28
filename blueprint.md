@@ -134,6 +134,7 @@ case.mesh/
         labels.parquet
       points/
         mapping_points.parquet
+        point_filters.parquet
         point_annotations.parquet
         point_measurements.parquet
         electrode_positions.parquet
@@ -204,6 +205,14 @@ Use stable identifiers rather than row order whenever possible.
 - `mapping_points.parquet`: `point_id`, `vendor_point_id`, `recording_id`, names/tags,
   recording coordinates, projected surface coordinates, nearest vertex, point
   status, validity, catheter/electrode metadata, and coordinate frame.
+  EnSite also gives the position projected on the shell (`surface_*`), the
+  outward normal, `signed_distance` in mm (negative inside, positive outside),
+  and its own decisions: `vendor_displayed`, `vendor_used`, `vendor_starred`.
+  A CARTO export records no such decision, so its points have none of these.
+- `point_filters.parquet`: one row per rule that chose the map's points, with
+  its value, units, and whether it was active. `stage` is `map` for the
+  distances applied to the finished map and `collection` for the criteria
+  applied while points were taken.
 - `point_annotations.parquet`: point-level WOI, reference annotation, LAT, sample
   indices, and annotation provenance.
 - `point_measurements.parquet`: long-form scalar point data with

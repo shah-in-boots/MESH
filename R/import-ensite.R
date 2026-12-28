@@ -326,6 +326,15 @@
       x = number("roving x"), y = number("roving y"), z = number("roving z"),
       recording = recording
     ),
+    projection = .mesh_projection(
+      position = cbind(number("roving x"), number("roving y"),
+                       number("roving z")),
+      surface = cbind(number("surfPt x"), number("surfPt y"),
+                      number("surfPt z")),
+      normal = matrix(NA_real_, nrow(table), 3L),
+      displayed = number("displayed"), used = number("utilized"),
+      starred = rep(NA_real_, nrow(table))
+    ),
     traces = traces,
     annotations = data.frame(reference_sample = reference, lat_sample = local),
     measurements = data.frame(
@@ -403,8 +412,67 @@
     rate = as.double(value("^\\s*Sample rate\\s*:")),
     start = as.integer(value("Data starts in row")),
     rows = as.integer(value("#\\s*(mapping pts|freeze groups)\\s*:")),
-    samples = as.integer(value("Waveform samples exported\\s*:"))
+    samples = as.integer(value("Waveform samples exported\\s*:")),
+    filters = .mesh_ensite_x_filters(top)
   )
+}
+
+# The rules that decided which points the map uses. The distances were applied
+# to the finished map; the AutoMap criteria while points were collected.
+.mesh_ensite_x_filters <- function(top) {
+  cells <- strsplit(top, ",", fixed = TRUE)
+  key <- vapply(cells, function(x) trimws(c(x, "")[[1]]), "")
+  # the rows of a block follow its title: names, values, and maybe switches
+  block <- function(title) {
+    at <- grep(title, key, ignore.case = TRUE, useBytes = TRUE)
+    if (!length(at)) {
+      return(NULL)
+    }
+    row <- function(name) {
+      found <- which(key == name & seq_along(key) > at[[1]] &
+                       seq_along(key) <= at[[1]] + 3L)
+      if (length(found)) trimws(cells[[found[[1]]]][-1])
+    }
+    name <- row("param:")
+    if (!length(name)) {
+      return(NULL)
+    }
+    pad <- function(x) c(x, rep(NA_character_, length(name)))[seq_along(name)]
+    unit <- ifelse(grepl("\\(.*\\)$", name),
+                   sub(".*\\((.*)\\)$", "\\1", name), "")
+    unit[unit == "msec"] <- "ms"
+    data.frame(
+      vendor_name = name,
+      value = suppressWarnings(as.double(pad(row("value:")))),
+      units = unit,
+      active = pad(row("active:")) == "1"
+    )
+  }
+  id <- function(name) {
+    name <- tolower(sub("\\s*\\(.*\\)$", "", name))
+    gsub("^_+|_+$", "", gsub("[^a-z0-9]+", "_", name))
+  }
+  map <- block("^# map params")
+  if (!is.null(map)) {
+    map <- map[grepl("Dist \\(mm\\)$", map$vendor_name), ]
+    map$filter_id <- sub("_dist$", "_distance", id(map$vendor_name))
+    map$active <- rep(TRUE, nrow(map))
+    map$stage <- rep("map", nrow(map))
+  }
+  automap <- block("^# automap params")
+  if (!is.null(automap)) {
+    automap$filter_id <- id(automap$vendor_name)
+    automap$stage <- rep("collection", nrow(automap))
+    # a switch without a number
+    bare <- automap$units == "no value"
+    automap$value[bare] <- NA
+    automap$units[bare] <- ""
+  }
+  filters <- rbind(map, automap)
+  if (NROW(filters)) {
+    rownames(filters) <- NULL
+    filters[c("filter_id", "stage", "value", "units", "active", "vendor_name")]
+  }
 }
 
 .mesh_ensite_x_names <- function(line) {
@@ -591,6 +659,17 @@
       x = number("roving x"), y = number("roving y"), z = number("roving z"),
       recording = recording
     ),
+    projection = .mesh_projection(
+      position = cbind(number("roving x"), number("roving y"),
+                       number("roving z")),
+      surface = cbind(number("surface x"), number("surface y"),
+                      number("surface z")),
+      normal = cbind(number("normal x"), number("normal y"),
+                     number("normal z")),
+      displayed = number("displayed"), used = number("utilized"),
+      starred = number("gold-starred")
+    ),
+    filters = header$filters,
     traces = traces,
     annotations = data.frame(
       reference_sample = reference,

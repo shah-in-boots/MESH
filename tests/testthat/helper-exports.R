@@ -264,19 +264,37 @@ write_fake_ensite_x3 <- function(root, study_seconds = 0) {
   # ticks: how many each point has, so rows differ in length
   table <- function(type, metric, values, valid = c(1, 1, 1),
                     ticks = c(1, 1, 1)) {
+    # as written by the software: the second point is 9 mm outside, and the
+    # third is 2 mm inside but a duplicate
+    normal <- where / sqrt(rowSums(where^2))
+    surface <- where[1:3, ] - normal[1:3, ] * c(1, 9, -2)
     columns <- c(
       "Rov trace", "Electrodes", "Channels", "Freeze Grp #", "(Point #)",
-      "roving x", "roving y", "roving z", metric, paste(metric, "valid"),
+      "roving x", "roving y", "roving z", "surface x", "surface y",
+      "surface z", "normal x", "normal y", "normal z", "displayed",
+      "utilized", "gold-starred", metric, paste(metric, "valid"),
       "refTime (abs)", "adjTime (ms)", "left curtain (ms)",
       "right curtain (ms)", "force (g)", "Ref Tick", "# rov ticks",
       "Rov Tick 1", "..."
     )
     body <- vapply(1:3, function(i) paste(c(
-      "A1-A2", "A1-A2", "1-2", 1, i, where[i, ], values[[i]], valid[[i]],
+      "A1-A2", "A1-A2", "1-2", 1, i, where[i, ], surface[i, ], normal[i, ],
+      1, as.integer(i == 1), 0, values[[i]], valid[[i]],
       sprintf("%.3f", 1700000100 + study_seconds), -5, -200, 0, "invalid", 20, ticks[[i]],
       if (metric == "LAT") 20 - 2 * i else rep(5, ticks[[i]]), ""
     ), collapse = ","), "")
-    crlf(c(head(c(paste0("Map type:,", type), "# mapping pts:,3")),
+    rules <- c(
+      "# map params:,4",
+      paste0("param:,Interior Projection Dist (mm),Exterior Projection Dist ",
+             "(mm),Interpolation Dist (mm),Rov alg for activation detection"),
+      "value:,6,7,8,Abs Peak",
+      paste0("# Automap params:,4,(stored only when the map was completed; ",
+             "could have been changed midstream)"),
+      paste0("param:,Score,CL Tolerance (msec),Distance (mm),Enhanced Noise ",
+             "Rejection (no value)"),
+      "value:,90,150,1,0", "active:,1,1,0,1"
+    )
+    crlf(c(head(c(paste0("Map type:,", type), "# mapping pts:,3", rules)),
            paste(columns, collapse = ","), body, "EOF"),
          file.path(root, "Contact_Mapping", sprintf("Map_%s.csv", type)))
   }

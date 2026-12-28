@@ -9,8 +9,9 @@
 #'   1-based rows of `vertices`), `fields` (one row per vertex, one column per
 #'   value, such as `bipolar_voltage` in mV or `lat` in ms), `points` (one row
 #'   per mapping point, with its annotations, its measurements, and the
-#'   `study_time` in seconds at which its recording began), and `lesions` (or
-#'   `NULL`), those of the study that lie in the map's coordinates.
+#'   `study_time` in seconds at which its recording began), `lesions` (or
+#'   `NULL`), those of the study that lie in the map's coordinates, and
+#'   `filters` (or `NULL`), the rules by which the vendor chose its points.
 #' @export
 mesh_shell <- function(x, map_id = NULL) {
   read <- function(table) {
@@ -44,6 +45,8 @@ mesh_shell <- function(x, map_id = NULL) {
     points[[name]] <- rows$value[match(points$point_id, rows$point_id)]
   }
 
+  filters <- read("point_filters")
+
   study <- function(table) {
     path <- mesh_table_path(
       .mesh_context(x)$common_mesh, table, must_exist = FALSE
@@ -73,7 +76,8 @@ mesh_shell <- function(x, map_id = NULL) {
     ),
     fields = fields,
     points = points,
-    lesions = if (NROW(lesions)) lesions
+    lesions = if (NROW(lesions)) lesions,
+    filters = filters
   )
 }
 
