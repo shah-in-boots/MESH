@@ -202,9 +202,6 @@ Use stable identifiers rather than row order whenever possible.
   `coordinate_frame_id`, and optional vendor/native index.
 - `faces.parquet`: `face_id`, `map_id`, vertex references, face/cell labels,
   and optional region ID.
-- `cut_vertices.parquet`, `cut_faces.parquet` (optional): the parts of the shell
-  that were removed or hidden on the mapping system. They are kept apart from
-  the shell, so nothing that reads the shell has to know of them.
 - `mapping_points.parquet`: `point_id`, `vendor_point_id`, `recording_id`, names/tags,
   recording coordinates, projected surface coordinates, nearest vertex, point
   status, validity, catheter/electrode metadata, and coordinate frame.

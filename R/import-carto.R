@@ -109,24 +109,15 @@
   vertices <- .mesh_parse_matrix(vertices$data, 3L)
   triangles <- .mesh_parse_matrix(triangles$data, 3L)
 
-  # Groups below zero are parts of the shell a person hid or deleted
-  cut <- NULL
+  # Groups below zero are not part of the shell that is shown. In real exports
+  # they are a second, coarser set of triangles over the same surface with
+  # stray long ones among them, not the parts a person cut away.
   if (ncol(triangles) >= 7L) {
-    whole <- triangles
     visible <- triangles[, 7] >= 0
     if (any(visible)) {
       triangles <- triangles[visible, , drop = FALSE]
     } else {
-      visible <- triangles[, 7] != -1000000
-      triangles <- triangles[visible, , drop = FALSE]
-    }
-    if (any(!visible)) {
-      cut <- .mesh_weld(
-        vertices[, 1:3, drop = FALSE],
-        whole[!visible, 1:3, drop = FALSE] + 1L,
-        data.frame(row.names = seq_len(nrow(vertices)))
-      )
-      if (!nrow(cut$faces)) cut <- NULL
+      triangles <- triangles[triangles[, 7] != -1000000, , drop = FALSE]
     }
   }
   if (!nrow(triangles)) {
@@ -152,11 +143,9 @@
       }
     }
   }
-  shell <- .mesh_weld(
+  .mesh_weld(
     vertices[, 1:3, drop = FALSE], triangles[, 1:3, drop = FALSE] + 1L, fields
   )
-  shell$cut <- cut
-  shell
 }
 
 .mesh_carto_points <- function(root, node, name) {

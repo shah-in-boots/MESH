@@ -101,16 +101,3 @@ test_that("a decision by hand wins and is kept", {
   mesh <- mesh_decide_points(mesh, c("p1", "p2"), "clear")
   expect_equal(mesh_accept_points(mesh_shell(mesh)), c(TRUE, FALSE, FALSE))
 })
-
-test_that("what was cut from a CARTO shell is kept beside it", {
-  mesh <- mesh_import(
-    write_fake_carto(withr::local_tempdir()),
-    file.path(withr::local_tempdir(), "case.cmesh"), signals = FALSE
-  )
-  expect_length(common_mesh_problems(mesh@path), 0)
-  shell <- mesh_shell(mesh)
-  expect_equal(nrow(shell$faces), 8)
-  expect_equal(nrow(shell$cut$faces), 1)
-  corners <- shell$cut$vertices[shell$cut$faces[1, ], ]
-  expect_equal(corners, unname(rbind(c(99, 99, 99), fake_shell()$vertices[1:2, ])))
-})

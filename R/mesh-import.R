@@ -403,27 +403,6 @@ mesh_detect_format <- function(path) {
     ),
     "geometry", "faces.parquet"
   )
-  if (!is.null(map$cut)) {
-    gone <- sprintf("c%d", seq_len(nrow(map$cut$vertices)))
-    put(
-      data.frame(
-        vertex_id = gone, map_id = map_id, coordinate_frame_id = frame,
-        x = map$cut$vertices[, 1], y = map$cut$vertices[, 2],
-        z = map$cut$vertices[, 3]
-      ),
-      "geometry", "cut_vertices.parquet"
-    )
-    put(
-      data.frame(
-        face_id = sprintf("c%d", seq_len(nrow(map$cut$faces))),
-        map_id = map_id,
-        vertex_id_1 = gone[map$cut$faces[, 1]],
-        vertex_id_2 = gone[map$cut$faces[, 2]],
-        vertex_id_3 = gone[map$cut$faces[, 3]]
-      ),
-      "geometry", "cut_faces.parquet"
-    )
-  }
   if (length(map$fields)) {
     put(
       data.frame(
