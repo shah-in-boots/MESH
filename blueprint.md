@@ -208,7 +208,9 @@ Use stable identifiers rather than row order whenever possible.
   EnSite also gives the position projected on the shell (`surface_*`), the
   outward normal, `signed_distance` in mm (negative inside, positive outside),
   and its own decisions: `vendor_displayed`, `vendor_used`, `vendor_starred`.
-  A CARTO export records no such decision, so its points have none of these.
+  A CARTO export records no such decision, so its points have none of these
+  three. Where a vendor gives no projection, MESH measures it on the triangles;
+  `distance_source` is `vendor` or `computed`.
 - `point_filters.parquet`: one row per rule that chose the map's points, with
   its value, units, and whether it was active. `stage` is `map` for the
   distances applied to the finished map and `collection` for the criteria

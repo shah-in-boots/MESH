@@ -211,7 +211,7 @@ mesh_detect_format <- function(path) {
 #     annotations data frame, one row per point (or NULL)
 #     measurements data frame, one column per value, one row per point (or NULL)
 
-.mesh_format_version <- "0.3.0"
+.mesh_format_version <- "0.3.1"
 
 # What a new study starts from. mesh_add() starts from what is already there.
 .mesh_first_import <- list(
@@ -389,9 +389,10 @@ mesh_detect_format <- function(path) {
     nearest_vertex_id = vertex[nearest$vertex],
     surface_distance = nearest$distance
   )
-  if (!is.null(map$projection)) {
-    mapping <- cbind(mapping, map$projection)
-  }
+  projection <- .mesh_complete_projection(
+    map$projection, as.matrix(points[c("x", "y", "z")]), map$vertices, map$faces
+  )
+  mapping <- cbind(mapping, projection)
   put(mapping, "points", "mapping_points.parquet")
   if (NROW(map$filters)) {
     put(map$filters, "points", "point_filters.parquet")
@@ -608,6 +609,29 @@ mesh_detect_format <- function(path) {
   # a software version that exports none of this leaves no empty columns
   known <- !vapply(projection, function(column) all(is.na(column)), NA)
   if (any(known)) projection[known]
+}
+
+# Measure on the shell itself what the vendor did not say, so that a distance
+# means the same in every map. `distance_source` tells whose it is.
+.mesh_complete_projection <- function(projection, position, vertices, faces) {
+  count <- nrow(position)
+  if (is.null(projection)) {
+    projection <- data.frame(row.names = seq_len(count))
+  }
+  if (!is.null(projection$signed_distance)) {
+    projection$distance_source <- rep("vendor", count)
+    return(projection)
+  }
+  found <- .mesh_shell_distance(unname(position), vertices, faces)
+  if (is.null(projection$projection_distance)) {
+    projection[c("surface_x", "surface_y", "surface_z")] <-
+      as.data.frame(found$surface)
+    projection$projection_distance <- found$distance
+  }
+  projection$signed_distance <-
+    ifelse(found$inside, -1, 1) * projection$projection_distance
+  projection$distance_source <- rep("computed", count)
+  projection
 }
 
 # Drop vertices no face uses and renumber the faces to match

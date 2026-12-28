@@ -200,9 +200,13 @@ test_that("an export without a choice of points gets no such columns", {
   )
   shell <- mesh_shell(mesh)
   expect_false("vendor_used" %in% names(shell$points))
+  # its points are measured against the shell instead
+  expect_equal(shell$points$distance_source, rep("computed", 3))
+  expect_true(all(shell$points$projection_distance <=
+                    shell$points$surface_distance + 1e-9))
   expect_null(shell$filters)
 
-  # EnSite Precision gives the flags, but no normal to tell the side by
+  # EnSite Precision gives the flags but no normal, so the side is computed
   mesh <- mesh_import(
     write_fake_precision(withr::local_tempdir()),
     file.path(withr::local_tempdir(), "case.cmesh"), signals = FALSE
@@ -210,7 +214,7 @@ test_that("an export without a choice of points gets no such columns", {
   points <- mesh_shell(mesh)$points
   expect_true(all(points$vendor_used))
   expect_equal(points$projection_distance, rep(0, 4))
-  expect_false("signed_distance" %in% names(points))
+  expect_equal(points$distance_source, rep("computed", 4))
 })
 
 test_that("an import never replaces something that is not a bundle", {
