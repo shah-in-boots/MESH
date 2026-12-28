@@ -4,6 +4,9 @@
 #' kind of rules again, so that the limits can be changed after the procedure.
 #' Nothing is written: the answer is one `TRUE` or `FALSE` per point.
 #'
+#' A point decided by hand with [mesh_decide_points()] keeps that decision
+#' whatever the limits say.
+#'
 #' With the vendor's own limits and `spacing = NULL`, the answer is the vendor's
 #' own choice wherever the export recorded one.
 #'
@@ -41,15 +44,19 @@ mesh_accept_points <- function(shell, inside = NULL, outside = NULL,
   near <- within(inside, outside) & shown
   used <- is("vendor_used", TRUE)
   place <- .mesh_shell_positions(points)
+  # a decision by hand wins over every rule, and an accepted point takes its
+  # place before others are held apart from it
+  kept <- is("decision", "accept")
+  near <- (near & !is("decision", "reject")) | kept
 
   if (is.null(spacing)) {
     if (all(is.na(points$vendor_used))) {
       return(near)
     }
     # out for its distance, so nothing is known of it as a duplicate
-    reopened <- near & !used &
+    reopened <- near & !used & !kept &
       !within(made_with[["inside"]], made_with[["outside"]])
-    chosen <- near & used
+    chosen <- near & (used | kept)
     return(.mesh_keep_apart(place, which(reopened), chosen, 1))
   }
   if (spacing == 0) {
@@ -57,7 +64,40 @@ mesh_accept_points <- function(shell, inside = NULL, outside = NULL,
   }
   starred <- is("vendor_starred", TRUE)
   turn <- order(!starred, !used, seq_along(used))
-  .mesh_keep_apart(place, turn[near[turn]], logical(nrow(points)), spacing)
+  .mesh_keep_apart(place, turn[(near & !kept)[turn]], kept, spacing)
+}
+
+#' Accept or reject points by hand
+#'
+#' Writes a person's decision into the bundle. It wins over the distance and
+#' duplicate limits of [mesh_accept_points()], and over the vendor's choice.
+#' The point itself, its values, and the vendor's choice stay as they are, so a
+#' decision can always be taken back. Importing the same export again over the
+#' bundle keeps the decisions.
+#'
+#' @param x A [CommonMesh()], [MappingCase()], or [ElectroAnatomicalMap()].
+#' @param point_id One or more `point_id`s of the map.
+#' @param decision `"accept"`, `"reject"`, or `"clear"` to leave the points to
+#'   the limits again.
+#' @param map_id Map identifier. May be omitted for a single-map bundle.
+#' @return `x`, refreshed. [mesh_shell()] gives the decisions as the column
+#'   `decision` of `points`, `NA` where there is none.
+#' @export
+mesh_decide_points <- function(x, point_id,
+                               decision = c("accept", "reject", "clear"),
+                               map_id = NULL) {
+  decision <- match.arg(decision)
+  path <- mesh_table_path(x, "mapping_points", map_id = map_id)
+  points <- as.data.frame(arrow::read_parquet(path))
+  row <- match(point_id, points$point_id)
+  if (!length(row) || anyNA(row)) {
+    stop("The map has no point ", paste(point_id[is.na(row)], collapse = ", "),
+         ".", call. = FALSE)
+  }
+  if (is.null(points$decision)) points$decision <- NA_character_
+  points$decision[row] <- if (decision == "clear") NA_character_ else decision
+  mesh_write_table(x, "mapping_points", points, map_id = map_id,
+                   overwrite = TRUE)
 }
 
 #' The distance limits a map was made with

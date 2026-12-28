@@ -10,8 +10,10 @@
 #'   value, such as `bipolar_voltage` in mV or `lat` in ms), `points` (one row
 #'   per mapping point, with its annotations, its measurements, and the
 #'   `study_time` in seconds at which its recording began), `lesions` (or
-#'   `NULL`), those of the study that lie in the map's coordinates, and
-#'   `filters` (or `NULL`), the rules by which the vendor chose its points.
+#'   `NULL`), those of the study that lie in the map's coordinates,
+#'   `filters` (or `NULL`), the rules by which the vendor chose its points, and
+#'   `cut` (or `NULL`), the `vertices` and `faces` that were removed or hidden
+#'   from the shell on the mapping system.
 #' @export
 mesh_shell <- function(x, map_id = NULL) {
   read <- function(table) {
@@ -28,6 +30,19 @@ mesh_shell <- function(x, map_id = NULL) {
     rows <- long$field_id == id
     fields[[id]] <- NA_real_
     fields[[id]][row_of(long$vertex_id[rows])] <- long$value[rows]
+  }
+
+  cut <- NULL
+  if (!is.null(gone <- read("cut_vertices"))) {
+    edges <- read("cut_faces")
+    cut <- list(
+      vertices = unname(as.matrix(gone[c("x", "y", "z")])),
+      faces = cbind(
+        match(edges$vertex_id_1, gone$vertex_id),
+        match(edges$vertex_id_2, gone$vertex_id),
+        match(edges$vertex_id_3, gone$vertex_id)
+      )
+    )
   }
 
   points <- read("mapping_points")
@@ -77,7 +92,8 @@ mesh_shell <- function(x, map_id = NULL) {
     fields = fields,
     points = points,
     lesions = if (NROW(lesions)) lesions,
-    filters = filters
+    filters = filters,
+    cut = cut
   )
 }
 

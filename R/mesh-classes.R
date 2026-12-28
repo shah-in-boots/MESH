@@ -324,7 +324,8 @@ mesh_refresh <- function(x) {
 #' `channels`, `lesions`, `lesion_timeseries`, `rf_indices`, `ablation_grid`,
 #' `imports`, and `checksums`.
 #'
-#' Per-map tables: `vertices`, `faces`, `normals`, `boundaries`, `labels`,
+#' Per-map tables: `vertices`, `faces`, `cut_vertices`, `cut_faces`,
+#' `normals`, `boundaries`, `labels`,
 #' `mapping_points`, `point_filters`, `point_annotations`,
 #' `point_measurements`,
 #' `electrode_positions`, `traces`, `signal_samples`, `surface_fields`,
@@ -640,6 +641,8 @@ mesh_write_samples <- function(
   vertices = "geometry/vertices.parquet",
   faces = "geometry/faces.parquet",
   normals = "geometry/normals.parquet",
+  cut_vertices = "geometry/cut_vertices.parquet",
+  cut_faces = "geometry/cut_faces.parquet",
   boundaries = "geometry/boundaries.parquet",
   labels = "geometry/labels.parquet",
   mapping_points = "points/mapping_points.parquet",
@@ -694,6 +697,10 @@ mesh_write_samples <- function(
 # Optional map table schemas
 .mesh_optional_map_tables <- list(
   "geometry/normals.parquet" = character(),
+  "geometry/cut_vertices.parquet" = c("vertex_id", "x", "y", "z"),
+  "geometry/cut_faces.parquet" = c(
+    "face_id", "vertex_id_1", "vertex_id_2", "vertex_id_3"
+  ),
   "geometry/boundaries.parquet" = c("boundary_id"),
   "geometry/labels.parquet" = c("label_id"),
   "points/point_filters.parquet" = c("filter_id", "value", "active"),

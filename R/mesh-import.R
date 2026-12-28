@@ -104,6 +104,9 @@ mesh_import <- function(
     say = say
   )
   CommonMesh(building, validation = "full")
+  if (file.exists(dest)) {
+    .mesh_carry_decisions(dest, building, say)
+  }
 
   if (file.exists(dest)) {
     unlink(dest, recursive = TRUE)
@@ -112,6 +115,46 @@ mesh_import <- function(
     stop("Could not move the finished bundle to `dest`.", call. = FALSE)
   }
   CommonMesh(dest, validation = "structure")
+}
+
+# Importing again must not lose what a person decided in the bundle it replaces.
+# Points are known again by their map and the vendor's own identifier.
+.mesh_carry_decisions <- function(old, new, say) {
+  file <- file.path("maps", "%s", .mesh_map_table_paths[["mapping_points"]])
+  known <- as.data.frame(arrow::read_parquet(file.path(old, "maps.parquet")))
+  index <- as.data.frame(arrow::read_parquet(file.path(new, "maps.parquet")))
+  for (name in c("chamber", "rhythm")) {
+    source <- paste0(name, "_source")
+    said <- known[known[[source]] %in% "user", ]
+    row <- match(said$map_id, index$map_id)
+    said <- said[!is.na(row), ]
+    row <- row[!is.na(row)]
+    index[[name]][row] <- said[[name]]
+    index[[source]][row] <- rep("user", length(row))
+  }
+  arrow::write_parquet(index, file.path(new, "maps.parquet"))
+
+  lost <- 0L
+  read <- function(bundle, map) {
+    path <- file.path(bundle, sprintf(file, map))
+    if (file.exists(path)) as.data.frame(arrow::read_parquet(path))
+  }
+  for (map in known$map_id) {
+    before <- read(old, map)
+    before <- before[!is.na(before$decision), ]
+    if (!NROW(before)) next
+    after <- read(new, map)
+    row <- match(before$vendor_point_id, after$vendor_point_id)
+    lost <- lost + sum(is.na(row))
+    if (all(is.na(row))) next
+    after$decision <- NA_character_
+    after$decision[row[!is.na(row)]] <- before$decision[!is.na(row)]
+    arrow::write_parquet(after, file.path(new, sprintf(file, map)))
+  }
+  if (lost) {
+    warning(lost, " points decided by hand are not in the new import, so ",
+            "those decisions were dropped.", call. = FALSE)
+  }
 }
 
 # Unpacks an archive if need be, finds the export in it, and reads all but the
@@ -211,7 +254,7 @@ mesh_detect_format <- function(path) {
 #     annotations data frame, one row per point (or NULL)
 #     measurements data frame, one column per value, one row per point (or NULL)
 
-.mesh_format_version <- "0.3.1"
+.mesh_format_version <- "0.3.2"
 
 # What a new study starts from. mesh_add() starts from what is already there.
 .mesh_first_import <- list(
@@ -360,6 +403,27 @@ mesh_detect_format <- function(path) {
     ),
     "geometry", "faces.parquet"
   )
+  if (!is.null(map$cut)) {
+    gone <- sprintf("c%d", seq_len(nrow(map$cut$vertices)))
+    put(
+      data.frame(
+        vertex_id = gone, map_id = map_id, coordinate_frame_id = frame,
+        x = map$cut$vertices[, 1], y = map$cut$vertices[, 2],
+        z = map$cut$vertices[, 3]
+      ),
+      "geometry", "cut_vertices.parquet"
+    )
+    put(
+      data.frame(
+        face_id = sprintf("c%d", seq_len(nrow(map$cut$faces))),
+        map_id = map_id,
+        vertex_id_1 = gone[map$cut$faces[, 1]],
+        vertex_id_2 = gone[map$cut$faces[, 2]],
+        vertex_id_3 = gone[map$cut$faces[, 3]]
+      ),
+      "geometry", "cut_faces.parquet"
+    )
+  }
   if (length(map$fields)) {
     put(
       data.frame(

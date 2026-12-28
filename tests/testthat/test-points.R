@@ -73,3 +73,44 @@ test_that("a shell takes its colour from the accepted points only", {
   expect_true(all(is.na(none$bipolar_voltage)))
   expect_error(mesh_color_shell(shell, TRUE), "every point")
 })
+
+test_that("a decision by hand wins and is kept", {
+  root <- write_fake_ensite_x3(withr::local_tempdir())
+  dest <- file.path(withr::local_tempdir(), "case.cmesh")
+  mesh <- mesh_import(root, dest, signals = FALSE)
+  expect_equal(mesh_accept_points(mesh_shell(mesh)), c(TRUE, FALSE, FALSE))
+  mesh <- mesh_decide_points(mesh, "p1", "reject")
+  mesh <- mesh_decide_points(mesh, "p2", "accept")
+  expect_length(common_mesh_problems(dest), 0)
+  shell <- mesh_shell(CommonMesh(dest))
+  expect_equal(shell$points$decision, c("reject", "accept", NA))
+  expect_equal(mesh_accept_points(shell), c(FALSE, TRUE, FALSE))
+  # even with no room at all, and with any spacing
+  expect_equal(mesh_accept_points(shell, 0, 0), c(FALSE, TRUE, FALSE))
+  expect_equal(mesh_accept_points(shell, 9, 9, spacing = 500),
+               c(FALSE, TRUE, FALSE))
+  # the vendor's own choice is still there
+  expect_equal(shell$points$vendor_used, c(TRUE, FALSE, FALSE))
+  expect_error(mesh_decide_points(mesh, "p99", "accept"), "no point p99")
+
+  # importing again keeps what a person said, on points and on the map
+  mesh <- mesh_describe_map(mesh, rhythm = "VT")
+  mesh <- mesh_import(root, dest, signals = FALSE, overwrite = TRUE)
+  expect_equal(mesh_shell(mesh)$points$decision, c("reject", "accept", NA))
+  expect_equal(mesh@map_index$rhythm, "VT")
+  mesh <- mesh_decide_points(mesh, c("p1", "p2"), "clear")
+  expect_equal(mesh_accept_points(mesh_shell(mesh)), c(TRUE, FALSE, FALSE))
+})
+
+test_that("what was cut from a CARTO shell is kept beside it", {
+  mesh <- mesh_import(
+    write_fake_carto(withr::local_tempdir()),
+    file.path(withr::local_tempdir(), "case.cmesh"), signals = FALSE
+  )
+  expect_length(common_mesh_problems(mesh@path), 0)
+  shell <- mesh_shell(mesh)
+  expect_equal(nrow(shell$faces), 8)
+  expect_equal(nrow(shell$cut$faces), 1)
+  corners <- shell$cut$vertices[shell$cut$faces[1, ], ]
+  expect_equal(corners, unname(rbind(c(99, 99, 99), fake_shell()$vertices[1:2, ])))
+})

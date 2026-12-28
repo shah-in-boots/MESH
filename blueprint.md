@@ -202,6 +202,9 @@ Use stable identifiers rather than row order whenever possible.
   `coordinate_frame_id`, and optional vendor/native index.
 - `faces.parquet`: `face_id`, `map_id`, vertex references, face/cell labels,
   and optional region ID.
+- `cut_vertices.parquet`, `cut_faces.parquet` (optional): the parts of the shell
+  that were removed or hidden on the mapping system. They are kept apart from
+  the shell, so nothing that reads the shell has to know of them.
 - `mapping_points.parquet`: `point_id`, `vendor_point_id`, `recording_id`, names/tags,
   recording coordinates, projected surface coordinates, nearest vertex, point
   status, validity, catheter/electrode metadata, and coordinate frame.
@@ -211,6 +214,8 @@ Use stable identifiers rather than row order whenever possible.
   A CARTO export records no such decision, so its points have none of these
   three. Where a vendor gives no projection, MESH measures it on the triangles;
   `distance_source` is `vendor` or `computed`.
+  `decision` is a person's own: `accept`, `reject`, or missing. It wins over
+  the vendor's choice and every limit, and survives importing again.
 - `point_filters.parquet`: one row per rule that chose the map's points, with
   its value, units, and whether it was active. `stage` is `map` for the
   distances applied to the finished map and `collection` for the criteria

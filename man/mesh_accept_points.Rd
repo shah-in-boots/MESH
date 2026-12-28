@@ -28,6 +28,9 @@ kind of rules again, so that the limits can be changed after the procedure.
 Nothing is written: the answer is one \code{TRUE} or \code{FALSE} per point.
 }
 \details{
+A point decided by hand with \code{\link[=mesh_decide_points]{mesh_decide_points()}} keeps that decision
+whatever the limits say.
+
 With the vendor's own limits and \code{spacing = NULL}, the answer is the vendor's
 own choice wherever the export recorded one.
 }
