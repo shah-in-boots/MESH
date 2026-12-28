@@ -141,7 +141,7 @@
       }
     }
   }
-  .mesh_compact(
+  .mesh_weld(
     vertices[, 1:3, drop = FALSE], triangles[, 1:3, drop = FALSE] + 1L, fields
   )
 }

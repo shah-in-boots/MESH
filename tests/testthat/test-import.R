@@ -236,3 +236,14 @@ test_that("a folder that is not an export is refused", {
   expect_true(is.na(mesh_detect_format(root)))
   expect_error(mesh_import(root, file.path(root, "x.cmesh")), "does not hold")
 })
+
+test_that("vertices piled on one position become one", {
+  vertices <- rbind(c(0, 0, 0), c(1, 0, 0), c(0, 1, 0), c(0, 0, 0), c(0, 0, 0),
+                    c(0, 0, 1))
+  # one good triangle, one of no size, and one that hangs on a copy
+  faces <- rbind(c(1, 2, 3), c(1, 4, 5), c(5, 3, 6))
+  welded <- .mesh_weld(vertices, faces, data.frame(lat = c(7, 1, 2, 7, 7, 3)))
+  expect_equal(welded$vertices, vertices[c(1, 2, 3, 6), ])
+  expect_equal(welded$faces, rbind(c(1, 2, 3), c(1, 3, 4)))
+  expect_equal(welded$fields$lat, c(7, 1, 2, 3))
+})

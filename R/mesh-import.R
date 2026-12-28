@@ -634,6 +634,17 @@ mesh_detect_format <- function(path) {
   projection
 }
 
+# Some CARTO surfaces list thousands of vertices at one position, joined by
+# triangles of no size. One vertex per position is kept, with the values of the
+# first, and the triangles that shrink to a line or a dot go.
+.mesh_weld <- function(vertices, faces, fields) {
+  key <- paste(vertices[, 1], vertices[, 2], vertices[, 3])
+  faces[] <- match(key, key)[faces]
+  flat <- faces[, 1] == faces[, 2] | faces[, 2] == faces[, 3] |
+    faces[, 3] == faces[, 1]
+  .mesh_compact(vertices, faces[!flat, , drop = FALSE], fields)
+}
+
 # Drop vertices no face uses and renumber the faces to match
 .mesh_compact <- function(vertices, faces, fields) {
   used <- sort(unique(as.vector(faces)))
