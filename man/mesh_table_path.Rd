@@ -29,7 +29,7 @@ Study tables: \code{maps}, \code{coordinate_frames}, \code{clocks}, \code{record
 \code{imports}, and \code{checksums}.
 
 Per-map tables: \code{vertices}, \code{faces}, \code{normals}, \code{boundaries}, \code{labels},
-\code{label_points}, \code{mapping_points}, \code{point_decisions}, \code{point_filters},
+\code{label_points}, \code{orientation}, \code{mapping_points}, \code{point_decisions}, \code{point_filters},
 \code{point_annotations},
 \code{point_measurements},
 \code{electrode_positions}, \code{traces}, \code{signal_samples}, \code{surface_fields},

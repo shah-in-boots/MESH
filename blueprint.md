@@ -132,6 +132,7 @@ case.mesh/
         normals.parquet
         boundaries.parquet
         labels.parquet
+        orientation.parquet
       points/
         mapping_points.parquet
         point_filters.parquet
@@ -216,6 +217,9 @@ Use stable identifiers rather than row order whenever possible.
 - `labels.parquet`, `label_points.parquet` (optional): parts of the heart named
   by a person. `kind` is `spot`, `ring`, or `region`; the points are its
   vertices in order, with their positions.
+- `orientation.parquet` (optional): the patient's left, head and front in the
+  map's axes, one row each, with `source` `vendor` or `user`. Coordinates stay
+  as exported. EnSite states it (`AP_MapViewMatrix`); CARTO does not.
 - What a person adds is kept in such small tables, never written into what was
   imported, and survives importing again.
 - `point_filters.parquet`: one row per rule that chose the map's points, with

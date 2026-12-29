@@ -325,7 +325,7 @@ mesh_refresh <- function(x) {
 #' `imports`, and `checksums`.
 #'
 #' Per-map tables: `vertices`, `faces`, `normals`, `boundaries`, `labels`,
-#' `label_points`, `mapping_points`, `point_decisions`, `point_filters`,
+#' `label_points`, `orientation`, `mapping_points`, `point_decisions`, `point_filters`,
 #' `point_annotations`,
 #' `point_measurements`,
 #' `electrode_positions`, `traces`, `signal_samples`, `surface_fields`,
@@ -644,6 +644,7 @@ mesh_write_samples <- function(
   boundaries = "geometry/boundaries.parquet",
   labels = "geometry/labels.parquet",
   label_points = "geometry/label_points.parquet",
+  orientation = "geometry/orientation.parquet",
   mapping_points = "points/mapping_points.parquet",
   point_decisions = "points/point_decisions.parquet",
   point_filters = "points/point_filters.parquet",
@@ -702,6 +703,7 @@ mesh_write_samples <- function(
   "geometry/label_points.parquet" = c(
     "label_id", "position", "vertex_id", "x", "y", "z"
   ),
+  "geometry/orientation.parquet" = c("direction", "x", "y", "z", "source"),
   "points/point_decisions.parquet" = c("point_id", "decision"),
   "points/point_filters.parquet" = c("filter_id", "value", "active"),
   "points/point_annotations.parquet" = c("point_id"),

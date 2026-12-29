@@ -21,7 +21,10 @@ per mapping point, with its annotations, its measurements, and the
 \code{filters} (or \code{NULL}), the rules by which the vendor chose its points, and
 \code{labels}, a list with one entry per \code{\link[=mesh_label]{mesh_label()}}: its \code{label_id},
 \code{name}, \code{kind}, \code{vertices} (rows), \code{positions}, and \code{size}, the length of a
-ring in mm or the area of a region in square mm.
+ring in mm or the area of a region in square mm, and \code{orientation} (or
+\code{NULL}), with \code{directions}, whose rows are the patient's left, head and
+front in the map's axes, and \code{source}, \code{"vendor"} or \code{"user"} (see
+\code{\link[=mesh_orient]{mesh_orient()}}).
 }
 \description{
 A whole surface is small enough to hold in memory, unlike the recordings, so

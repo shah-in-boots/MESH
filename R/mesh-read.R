@@ -14,7 +14,10 @@
 #'   `filters` (or `NULL`), the rules by which the vendor chose its points, and
 #'   `labels`, a list with one entry per [mesh_label()]: its `label_id`,
 #'   `name`, `kind`, `vertices` (rows), `positions`, and `size`, the length of a
-#'   ring in mm or the area of a region in square mm.
+#'   ring in mm or the area of a region in square mm, and `orientation` (or
+#'   `NULL`), with `directions`, whose rows are the patient's left, head and
+#'   front in the map's axes, and `source`, `"vendor"` or `"user"` (see
+#'   [mesh_orient()]).
 #' @export
 mesh_shell <- function(x, map_id = NULL) {
   read <- function(table) {
@@ -92,7 +95,8 @@ mesh_shell <- function(x, map_id = NULL) {
     labels = .mesh_shell_labels(
       read("labels"), read("label_points"), vertices$vertex_id, positions,
       corners
-    )
+    ),
+    orientation = .mesh_orientation(read("orientation"))
   )
 }
 

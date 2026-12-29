@@ -57,7 +57,8 @@
     maps = lapply(recordings$maps, function(map) {
       map$units <- c(map$units, shell$units)
       map$units <- map$units[!duplicated(names(map$units))]
-      c(map, shell[c("vertices", "faces", "fields")])
+      c(map, shell[c("vertices", "faces", "fields")],
+        list(orientation = shell$orientation))
     }),
     recordings = recordings$recordings,
     lesions = .mesh_ensite_lesions(root, files)
@@ -249,7 +250,20 @@
   shell <- .mesh_compact(
     vertices[, 1:3, drop = FALSE], polygons[, 1:3, drop = FALSE], fields
   )
-  c(shell, list(units = units))
+  c(shell, list(units = units, orientation = .mesh_ensite_orientation(volume)))
+}
+
+# An export with map values carries the matrix that takes the model's axes to
+# left, head and front, column by column. Its rows are therefore those three
+# directions in the model's axes. The offset only centres the display.
+.mesh_ensite_orientation <- function(volume) {
+  node <- xml2::xml_find_first(volume, "./AP_MapViewMatrix")
+  if (inherits(node, "xml_missing")) return(NULL)
+  numbers <- suppressWarnings(
+    as.double(strsplit(trimws(xml2::xml_text(node)), "\\s+")[[1]])
+  )
+  if (length(numbers) != 16L) return(NULL)
+  .mesh_as_rotation(matrix(numbers, 4L)[1:3, 1:3])
 }
 
 .mesh_ensite_unmapped <- function(legend) {

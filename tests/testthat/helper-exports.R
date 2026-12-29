@@ -139,6 +139,8 @@ fake_ensite_geometry <- function(file) {
     "<DIFHeader><Version>SJM_DIF_5.0</Version></DIFHeader>",
     '<DIFBody><Volumes number="1"><Volume name="LV" color="0">',
     "<!-- Exported from study FAKE -->",
+    # column by column: left is y, the head is z, the front is x
+    "<AP_MapViewMatrix> 0 0 1 0 1 0 0 0 0 1 0 0 70 40 -100 1 </AP_MapViewMatrix>",
     '<Vertices number="6">', rows(shell$vertices), "</Vertices>",
     '<Normals number="6">', rows(shell$vertices / 20), "</Normals>",
     '<Polygons number="8">', rows(shell$faces), "</Polygons>",

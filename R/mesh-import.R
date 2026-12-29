@@ -165,6 +165,8 @@ mesh_import <- function(
       decided <- decided[!is.na(decided$point_id), ]
       if (nrow(decided)) write(decided, map, "point_decisions")
     }
+    turned <- read(old, map, "orientation")
+    if ("user" %in% turned$source) write(turned, map, "orientation")
     if (NROW(labels)) {
       # a label is where it was put, on whatever vertex is there now
       places <- read(old, map, "label_points")
@@ -288,7 +290,7 @@ mesh_detect_format <- function(path) {
 #     annotations data frame, one row per point (or NULL)
 #     measurements data frame, one column per value, one row per point (or NULL)
 
-.mesh_format_version <- "0.3.3"
+.mesh_format_version <- "0.3.4"
 
 # What a new study starts from. mesh_add() starts from what is already there.
 .mesh_first_import <- list(
@@ -437,6 +439,10 @@ mesh_detect_format <- function(path) {
     ),
     "geometry", "faces.parquet"
   )
+  if (!is.null(map$orientation)) {
+    put(.mesh_orientation_table(map$orientation, "vendor"),
+        "geometry", "orientation.parquet")
+  }
   if (length(map$fields)) {
     put(
       data.frame(
