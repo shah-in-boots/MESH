@@ -86,6 +86,31 @@ mesh_unlabel <- function(x, label_id, map_id = NULL) {
   invisible(x)
 }
 
+#' The labels of one map
+#'
+#' The same list as `labels` of [mesh_shell()], without reading the rest of the
+#' map again.
+#'
+#' @inheritParams mesh_label
+#' @return A list with one entry per label.
+#' @export
+mesh_labels <- function(x, map_id = NULL) {
+  read <- function(table) {
+    as.data.frame(arrow::read_parquet(mesh_table_path(x, table, map_id = map_id)))
+  }
+  labels <- .mesh_read_edit(x, "labels", map_id)
+  if (!NROW(labels)) return(list())
+  vertices <- read("vertices")
+  faces <- read("faces")
+  corners <- vapply(1:3, function(k) {
+    match(faces[[paste0("vertex_id_", k)]], vertices$vertex_id)
+  }, integer(nrow(faces)))
+  .mesh_shell_labels(
+    labels, .mesh_read_edit(x, "label_points", map_id), vertices$vertex_id,
+    unname(as.matrix(vertices[c("x", "y", "z")])), matrix(corners, ncol = 3L)
+  )
+}
+
 #' The usual names for parts of a chamber
 #'
 #' @return A named list of character vectors, one per chamber.

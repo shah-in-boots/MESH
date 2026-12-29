@@ -63,3 +63,15 @@ test_that("labels are saved, read, removed and kept on importing again", {
   expect_length(mesh_shell(mesh)$labels, 0)
   expect_length(common_mesh_problems(dest), 0)
 })
+
+test_that("labels can be read without the rest of the map", {
+  dir <- withr::local_tempdir()
+  export <- file.path(dir, "export")
+  dir.create(export)
+  write_fake_carto(export)
+  case <- mesh_import(export, file.path(dir, "case.cmesh"))
+  map_id <- case@map_index$map_id[[1L]]
+  expect_equal(mesh_labels(case, map_id), list())
+  mesh_label(case, "Mitral annulus", "ring", 1:3, map_id = map_id)
+  expect_equal(mesh_labels(case, map_id), mesh_shell(case, map_id)$labels)
+})
