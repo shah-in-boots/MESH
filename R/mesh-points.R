@@ -87,17 +87,22 @@ mesh_decide_points <- function(x, point_id,
                                decision = c("accept", "reject", "clear"),
                                map_id = NULL) {
   decision <- match.arg(decision)
-  path <- mesh_table_path(x, "mapping_points", map_id = map_id)
-  points <- as.data.frame(arrow::read_parquet(path))
-  row <- match(point_id, points$point_id)
-  if (!length(row) || anyNA(row)) {
-    stop("The map has no point ", paste(point_id[is.na(row)], collapse = ", "),
-         ".", call. = FALSE)
+  known <- as.data.frame(arrow::read_parquet(
+    mesh_table_path(x, "mapping_points", map_id = map_id),
+    col_select = "point_id"
+  ))$point_id
+  point_id <- unique(as.character(point_id))
+  if (!length(point_id) || !all(point_id %in% known)) {
+    stop("The map has no point ",
+         paste(setdiff(point_id, known), collapse = ", "), ".", call. = FALSE)
   }
-  if (is.null(points$decision)) points$decision <- NA_character_
-  points$decision[row] <- if (decision == "clear") NA_character_ else decision
-  mesh_write_table(x, "mapping_points", points, map_id = map_id,
-                   overwrite = TRUE)
+  table <- .mesh_read_edit(x, "point_decisions", map_id)
+  table <- table[!table$point_id %in% point_id, ]
+  if (decision != "clear") {
+    table <- rbind(table, data.frame(point_id = point_id, decision = decision))
+  }
+  .mesh_write_edit(x, "point_decisions", table, map_id)
+  x
 }
 
 #' The distance limits a map was made with

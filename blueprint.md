@@ -211,8 +211,13 @@ Use stable identifiers rather than row order whenever possible.
   A CARTO export records no such decision, so its points have none of these
   three. Where a vendor gives no projection, MESH measures it on the triangles;
   `distance_source` is `vendor` or `computed`.
-  `decision` is a person's own: `accept`, `reject`, or missing. It wins over
-  the vendor's choice and every limit, and survives importing again.
+- `point_decisions.parquet` (optional): `point_id` and a person's `decision`,
+  `accept` or `reject`. It wins over the vendor's choice and every limit.
+- `labels.parquet`, `label_points.parquet` (optional): parts of the heart named
+  by a person. `kind` is `spot`, `ring`, or `region`; the points are its
+  vertices in order, with their positions.
+- What a person adds is kept in such small tables, never written into what was
+  imported, and survives importing again.
 - `point_filters.parquet`: one row per rule that chose the map's points, with
   its value, units, and whether it was active. `stage` is `map` for the
   distances applied to the finished map and `collection` for the criteria

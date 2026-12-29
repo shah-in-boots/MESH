@@ -118,9 +118,9 @@ mesh_import <- function(
 }
 
 # Importing again must not lose what a person decided in the bundle it replaces.
-# Points are known again by their map and the vendor's own identifier.
+# Points are known again by their map and the vendor's own identifier, labels
+# by their place.
 .mesh_carry_decisions <- function(old, new, say) {
-  file <- file.path("maps", "%s", .mesh_map_table_paths[["mapping_points"]])
   known <- as.data.frame(arrow::read_parquet(file.path(old, "maps.parquet")))
   index <- as.data.frame(arrow::read_parquet(file.path(new, "maps.parquet")))
   for (name in c("chamber", "rhythm")) {
@@ -134,26 +134,60 @@ mesh_import <- function(
   }
   arrow::write_parquet(index, file.path(new, "maps.parquet"))
 
-  lost <- 0L
-  read <- function(bundle, map) {
-    path <- file.path(bundle, sprintf(file, map))
+  lost <- c(points = 0L, labels = 0L)
+  # a map's own folder under either bundle; the file need not be there
+  read <- function(bundle, map, table) {
+    path <- file.path(bundle, "maps", map, .mesh_map_table_paths[[table]])
     if (file.exists(path)) as.data.frame(arrow::read_parquet(path))
   }
-  for (map in known$map_id) {
-    before <- read(old, map)
-    before <- before[!is.na(before$decision), ]
-    if (!NROW(before)) next
-    after <- read(new, map)
-    row <- match(before$vendor_point_id, after$vendor_point_id)
-    lost <- lost + sum(is.na(row))
-    if (all(is.na(row))) next
-    after$decision <- NA_character_
-    after$decision[row[!is.na(row)]] <- before$decision[!is.na(row)]
-    arrow::write_parquet(after, file.path(new, sprintf(file, map)))
+  write <- function(data, map, table) {
+    arrow::write_parquet(
+      data, file.path(new, "maps", map, .mesh_map_table_paths[[table]])
+    )
   }
-  if (lost) {
-    warning(lost, " points decided by hand are not in the new import, so ",
-            "those decisions were dropped.", call. = FALSE)
+  for (map in known$map_id) {
+    before <- read(old, map, "mapping_points")
+    decided <- read(old, map, "point_decisions")
+    if (is.null(decided) && !is.null(before$decision)) {
+      # format 0.3.2 kept decisions among the points
+      decided <- before[!is.na(before$decision), c("point_id", "decision")]
+    }
+    labels <- read(old, map, "labels")
+    if (!map %in% index$map_id) {
+      lost <- lost + c(NROW(decided), NROW(labels))
+      next
+    }
+    if (NROW(decided)) {
+      after <- read(new, map, "mapping_points")
+      vendor <- before$vendor_point_id[match(decided$point_id, before$point_id)]
+      decided$point_id <- after$point_id[match(vendor, after$vendor_point_id)]
+      lost[["points"]] <- lost[["points"]] + sum(is.na(decided$point_id))
+      decided <- decided[!is.na(decided$point_id), ]
+      if (nrow(decided)) write(decided, map, "point_decisions")
+    }
+    if (NROW(labels)) {
+      # a label is where it was put, on whatever vertex is there now
+      places <- read(old, map, "label_points")
+      shell <- read(new, map, "vertices")
+      near <- .mesh_nearest_vertex(
+        unname(as.matrix(places[c("x", "y", "z")])),
+        unname(as.matrix(shell[c("x", "y", "z")]))
+      )
+      places$vertex_id <- shell$vertex_id[near$vertex]
+      moved <- unique(places$label_id[near$distance > 1])
+      lost[["labels"]] <- lost[["labels"]] + length(moved)
+      labels <- labels[!labels$label_id %in% moved, ]
+      places <- places[!places$label_id %in% moved, ]
+      if (nrow(labels)) {
+        write(labels, map, "labels")
+        write(places, map, "label_points")
+      }
+    }
+  }
+  if (any(lost > 0L)) {
+    warning(lost[["points"]], " decisions on points and ", lost[["labels"]],
+            " labels no longer fit the new import and were dropped.",
+            call. = FALSE)
   }
 }
 
@@ -254,7 +288,7 @@ mesh_detect_format <- function(path) {
 #     annotations data frame, one row per point (or NULL)
 #     measurements data frame, one column per value, one row per point (or NULL)
 
-.mesh_format_version <- "0.3.2"
+.mesh_format_version <- "0.3.3"
 
 # What a new study starts from. mesh_add() starts from what is already there.
 .mesh_first_import <- list(

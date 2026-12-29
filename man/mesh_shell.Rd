@@ -17,8 +17,11 @@ A list with \code{vertices} (a matrix in mm), \code{faces} (a matrix of
 value, such as \code{bipolar_voltage} in mV or \code{lat} in ms), \code{points} (one row
 per mapping point, with its annotations, its measurements, and the
 \code{study_time} in seconds at which its recording began), \code{lesions} (or
-\code{NULL}), those of the study that lie in the map's coordinates, and
-\code{filters} (or \code{NULL}), the rules by which the vendor chose its points.
+\code{NULL}), those of the study that lie in the map's coordinates,
+\code{filters} (or \code{NULL}), the rules by which the vendor chose its points, and
+\code{labels}, a list with one entry per \code{\link[=mesh_label]{mesh_label()}}: its \code{label_id},
+\code{name}, \code{kind}, \code{vertices} (rows), \code{positions}, and \code{size}, the length of a
+ring in mm or the area of a region in square mm.
 }
 \description{
 A whole surface is small enough to hold in memory, unlike the recordings, so

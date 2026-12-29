@@ -10,8 +10,11 @@
 #'   value, such as `bipolar_voltage` in mV or `lat` in ms), `points` (one row
 #'   per mapping point, with its annotations, its measurements, and the
 #'   `study_time` in seconds at which its recording began), `lesions` (or
-#'   `NULL`), those of the study that lie in the map's coordinates, and
-#'   `filters` (or `NULL`), the rules by which the vendor chose its points.
+#'   `NULL`), those of the study that lie in the map's coordinates,
+#'   `filters` (or `NULL`), the rules by which the vendor chose its points, and
+#'   `labels`, a list with one entry per [mesh_label()]: its `label_id`,
+#'   `name`, `kind`, `vertices` (rows), `positions`, and `size`, the length of a
+#'   ring in mm or the area of a region in square mm.
 #' @export
 mesh_shell <- function(x, map_id = NULL) {
   read <- function(table) {
@@ -37,6 +40,12 @@ mesh_shell <- function(x, map_id = NULL) {
     extra <- setdiff(names(annotations), "point_id")
     points[extra] <- annotations[
       match(points$point_id, annotations$point_id), extra
+    ]
+  }
+  decisions <- read("point_decisions")
+  if (!is.null(decisions)) {
+    points$decision <- decisions$decision[
+      match(points$point_id, decisions$point_id)
     ]
   }
   measured <- read("point_measurements")
@@ -68,16 +77,22 @@ mesh_shell <- function(x, map_id = NULL) {
     rownames(lesions) <- NULL
   }
 
+  positions <- unname(as.matrix(vertices[c("x", "y", "z")]))
+  corners <- cbind(
+    row_of(faces$vertex_id_1), row_of(faces$vertex_id_2),
+    row_of(faces$vertex_id_3)
+  )
   list(
-    vertices = unname(as.matrix(vertices[c("x", "y", "z")])),
-    faces = cbind(
-      row_of(faces$vertex_id_1), row_of(faces$vertex_id_2),
-      row_of(faces$vertex_id_3)
-    ),
+    vertices = positions,
+    faces = corners,
     fields = fields,
     points = points,
     lesions = if (NROW(lesions)) lesions,
-    filters = filters
+    filters = filters,
+    labels = .mesh_shell_labels(
+      read("labels"), read("label_points"), vertices$vertex_id, positions,
+      corners
+    )
   )
 }
 
